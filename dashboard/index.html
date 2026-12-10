@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PocketCare — Portable ECG, Heart Rate & SpO₂ Dashboard</title>
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Chart.js for Historical & PPG Telemetry -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="dark-theme">
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="logo-group">
+        <div class="logo-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+        </div>
+        <div class="logo-text">
+          <h1>PocketCare</h1>
+          <span class="subtitle">Smart Health Telemetry Node</span>
+        </div>
+      </div>
+      <div class="mode-badge" id="dataModeBadge">HARDWARE LIVE</div>
+      <button class="mobile-access-pill" id="btnOpenMobileModal" title="Open Mobile Connect & QR Code">
+        📱 Mobile: <span id="headerMobileIp">http://10.211.202.31:8090</span> (Scan QR)
+      </button>
+    </div>
+
+    <!-- Connection & Config Bar -->
+    <div class="header-right">
+      <div class="connection-box">
+        <label for="espIpInput">ESP32 / Bridge:</label>
+        <input type="text" id="espIpInput" placeholder="Auto Bridge" value="">
+        <button id="connectBtn" class="btn btn-primary">Connect</button>
+        <button id="demoModeBtn" class="btn btn-outline" title="Toggle offline synthetic signal demonstration">⚡ Demo Mode</button>
+      </div>
+
+      <!-- Advanced Biomedical Tools -->
+      <div class="quick-tools-bar">
+        <button id="btnOpenRecorder" class="btn btn-danger btn-tool" title="Record Telemetry & Predict Cardiovascular Health">⏺️ Record & Predict</button>
+        <button id="btnOpenHealthSuite" class="btn btn-outline btn-tool" title="Cardiovascular Health & Wellness Suite">🫀 Health Suite</button>
+        <button id="btnOpenPacerModal" class="btn btn-outline btn-tool" title="Guided Cardiac Coherence & Breathing Pacer">🫁 Breath Pacer</button>
+        <button id="audioBeepBtn" class="btn btn-outline btn-tool" title="Toggle Patient Monitor QRS Chime">🔇 Chime: OFF</button>
+        <button id="alarmSettingsBtn" class="btn btn-outline btn-tool" title="Configure Clinical Alert Limits">🔔 Alarms</button>
+        <button id="themeToggleBtn" class="btn btn-outline btn-tool" title="Toggle Dark/Light Clinical Theme">🌓 Theme</button>
+        <button id="printReportBtn" class="btn btn-primary btn-tool" title="Print/Export Formal Clinical Summary">🖨️ PDF Report</button>
+      </div>
+
+      <div class="status-indicator-pill" id="globalConnStatus">
+        <span class="status-dot disconnected"></span>
+        <span class="status-text" id="globalConnText">Disconnected</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Prototype Advisory Banner -->
+  <section class="medical-disclaimer-banner">
+    <div class="disclaimer-content">
+      <span class="disclaimer-badge">ACADEMIC PROTOTYPE</span>
+      <p>Educational and engineering demonstration system only. <strong>Not certified for clinical diagnostics or medical use.</strong></p>
+    </div>
+    <div class="last-sync" id="lastSyncLabel">Last Updated: --:--:--</div>
+  </section>
+
+  <!-- Hardware Alert Banners (Dynamic) -->
+  <div id="reconnectBanner" class="alert-banner alert-success hidden">
+    <div class="alert-icon">🟢</div>
+    <div class="alert-text" id="reconnectBannerText">
+      <strong>ESP32 Hardware Connected!</strong> Place finger firmly over MAX30102 sensor to calculate Heart Rate, SpO₂, Blood Pressure & Vitality.
+    </div>
+  </div>
+
+  <div id="disconnectBanner" class="alert-banner alert-danger hidden">
+    <div class="alert-icon">🔌</div>
+    <div class="alert-text">
+      <strong>ESP32 Hardware Disconnected!</strong> USB cable unplugged. Please connect the board to your Mac or turn on Demo Mode.
+    </div>
+  </div>
+
+  <div id="leadOffAlert" class="alert-banner alert-danger hidden">
+    <div class="alert-icon">⚠️</div>
+    <div class="alert-text">
+      <strong>ECG Leads Detached!</strong> Electrodes are disconnected from the body. Check RA, LA, and RL chest leads.
+    </div>
+  </div>
+
+  <div id="fingerOffAlert" class="alert-banner alert-warning hidden">
+    <div class="alert-icon">👆</div>
+    <div class="alert-text">
+      <strong>No Finger Detected on MAX30102.</strong> Place finger gently over the optical sensor aperture to measure Heart Rate and SpO₂.
+    </div>
+  </div>
+
+  <main class="dashboard-container">
+    <!-- Top Row: Metric Cards -->
+    <div class="metrics-grid">
+      <!-- Heart Rate Card -->
+      <div class="card metric-card" id="cardHeartRate">
+        <div class="card-header">
+          <span class="card-title">Heart Rate</span>
+          <span class="card-badge bpm-badge">BPM</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valHeartRate">--</span>
+            <span class="metric-unit">bpm</span>
+          </div>
+          <div class="pulse-indicator" id="pulseHeartIcon">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+            </svg>
+          </div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="hrStatusText">Awaiting signal...</span>
+          <span class="range-info">Norm: 60 - 100</span>
+        </div>
+      </div>
+
+      <!-- SpO2 Card -->
+      <div class="card metric-card" id="cardSpO2">
+        <div class="card-header">
+          <span class="card-title">Estimated SpO₂</span>
+          <span class="card-badge spo2-badge">% O₂</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valSpO2">--</span>
+            <span class="metric-unit">%</span>
+          </div>
+          <div class="oxygen-ring" id="oxygenRing">
+            <svg class="progress-ring" width="56" height="56">
+              <circle class="progress-ring-bg" stroke="rgba(255,255,255,0.1)" stroke-width="5" fill="transparent" r="23" cx="28" cy="28"/>
+              <circle class="progress-ring-circle" id="spo2ProgressCircle" stroke="#00e5ff" stroke-width="5" stroke-dasharray="144.5" stroke-dashoffset="144.5" stroke-linecap="round" fill="transparent" r="23" cx="28" cy="28"/>
+            </svg>
+          </div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="spo2StatusText">Awaiting finger...</span>
+          <span class="range-info">Target: &ge; 95%</span>
+        </div>
+      </div>
+
+      <!-- Estimated Blood Pressure (BP) Card -->
+      <div class="card metric-card" id="cardBloodPressure">
+        <div class="card-header">
+          <span class="card-title">Blood Pressure (Est)</span>
+          <span class="card-badge bp-badge">PTT MODEL</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valBloodPressure">-- / --</span>
+            <span class="metric-unit">mmHg</span>
+          </div>
+          <div class="bp-icon-badge">🩺</div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="bpStatusText">Pulse Transit Time (PTT)</span>
+          <span class="range-info" id="valBpCategory">Norm: &lt; 120/80</span>
+        </div>
+      </div>
+
+      <!-- Cardiovascular Wellness Score Card -->
+      <div class="card metric-card" id="cardWellnessScore">
+        <div class="card-header">
+          <span class="card-title">Cardio Vitality Score</span>
+          <span class="card-badge wellness-badge">AHA COMPOSITE</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valWellnessScore">--</span>
+            <span class="metric-unit">/100</span>
+          </div>
+          <div class="wellness-grade-badge" id="valWellnessGrade">--</div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="valWellnessStatus">Touch sensor to compute</span>
+          <span class="range-info">Target: &ge; 85/100</span>
+        </div>
+      </div>
+
+      <!-- Respiration Rate (RR) Card -->
+      <div class="card metric-card" id="cardRespirationRate">
+        <div class="card-header">
+          <span class="card-title">Respiration Rate (Est)</span>
+          <span class="card-badge rr-badge">PPG-RIIV</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valRespirationRate">--</span>
+            <span class="metric-unit">br/min</span>
+          </div>
+          <div class="rr-icon-badge">🫁</div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="valRespirationStatus">Resting Breathing Rate</span>
+          <span class="range-info">Norm: 12 - 20 bpm</span>
+        </div>
+      </div>
+
+      <!-- Lead Status Card -->
+      <div class="card metric-card">
+        <div class="card-header">
+          <span class="card-title">ECG Lead Status</span>
+          <span class="card-badge ecg-badge">AD8232</span>
+        </div>
+        <div class="lead-status-display">
+          <div class="lead-pill" id="leadPill">
+            <span class="lead-dot"></span>
+            <span id="leadStatusLabel">CHECKING</span>
+          </div>
+          <div class="lead-subdetails">
+            <div>LO+ Pin (GPIO 32): <span id="valLoPlus">--</span></div>
+            <div>LO- Pin (GPIO 33): <span id="valLoMin">--</span></div>
+          </div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext">3-Lead Einthoven Array</span>
+        </div>
+      </div>
+
+      <!-- Optical Sensor Card -->
+      <div class="card metric-card">
+        <div class="card-header">
+          <span class="card-title">Optical PPG Sensor</span>
+          <span class="card-badge ppg-badge">MAX30102</span>
+        </div>
+        <div class="lead-status-display">
+          <div class="lead-pill" id="fingerPill">
+            <span class="lead-dot"></span>
+            <span id="fingerStatusLabel">NO FINGER</span>
+          </div>
+          <!-- Live IR Contact Level Bar -->
+          <div class="ir-contact-wrap">
+            <div class="ir-contact-bar-bg">
+              <div class="ir-contact-bar-fill" id="irContactFill" style="width: 2%"></div>
+            </div>
+            <div class="ir-contact-text" id="irContactText">IR: -- / 50k (Touch sensor)</div>
+          </div>
+          <div class="lead-subdetails">
+            <div>IR Intensity: <span id="valIrRaw">--</span></div>
+            <div>Red Intensity: <span id="valRedRaw">--</span></div>
+          </div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext">Reflectance Photometry</span>
+        </div>
+      </div>
+
+      <!-- HRV RMSSD Card -->
+      <div class="card metric-card">
+        <div class="card-header">
+          <span class="card-title">Heart Rate Variability</span>
+          <span class="card-badge hrv-badge">RMSSD</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valHrvRmssd">--</span>
+            <span class="metric-unit">ms</span>
+          </div>
+          <div class="hrv-icon-badge">⚡</div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="valHrvStress">Autonomic Stress Index</span>
+          <span class="range-info">Norm: 25 - 65ms</span>
+        </div>
+      </div>
+
+      <!-- Perfusion Index Card -->
+      <div class="card metric-card">
+        <div class="card-header">
+          <span class="card-title">Perfusion Index (PI)</span>
+          <span class="card-badge pi-badge">PULSE POWER</span>
+        </div>
+        <div class="metric-display">
+          <div class="metric-value-wrap">
+            <span class="metric-value" id="valPerfusionIndex">--</span>
+            <span class="metric-unit">%</span>
+          </div>
+          <div class="pulse-bar-wrapper">
+            <div class="pulse-bar-fill" id="piBarFill" style="width: 35%"></div>
+          </div>
+        </div>
+        <div class="metric-footer">
+          <span class="status-subtext" id="valPiQuality">Signal Strength</span>
+          <span class="range-info">Norm: 0.5 - 7.0%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Section: Real-time Oscilloscope ECG Waveform -->
+    <section class="card waveform-section">
+      <div class="card-header">
+        <div class="header-with-badge">
+          <h2 class="section-title">Live ECG Oscilloscope</h2>
+          <span class="live-pill"><span class="blink-dot"></span> <span id="oscilloscopeRatePill">100 Hz</span></span>
+        </div>
+        <div class="waveform-controls">
+          <div class="control-group">
+            <label for="ecgGain">Gain:</label>
+            <select id="ecgGain">
+              <option value="0.5">0.5x</option>
+              <option value="1.0" selected>1.0x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2.0">2.0x</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label for="ecgSpeed">Speed:</label>
+            <select id="ecgSpeed">
+              <option value="1">Slow</option>
+              <option value="2" selected>Normal</option>
+              <option value="4">Fast</option>
+            </select>
+          </div>
+          <button id="freezeEcgBtn" class="btn btn-sm btn-outline">Freeze</button>
+          <button id="btnRecordEcgSession" class="btn btn-sm btn-primary">▶️ 10s ECG Diagnostic Scan</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="ecgCanvas" width="1000" height="260"></canvas>
+        <div class="oscilloscope-grid-overlay"></div>
+      </div>
+      <div class="waveform-legend">
+        <span>ADC: 12-bit (GPIO 34)</span>
+        <span id="samplingRateDisplay">Sampling: 100 Hz</span>
+        <span>Filter: 5-Tap MA + DC Tracker</span>
+        <span>Centerline: 2048 ADC</span>
+      </div>
+
+      <!-- Live ECG Morphological & Rhythm Analysis Panel -->
+      <div class="ecg-live-analysis-panel" id="ecgLiveAnalysisPanel">
+        <div class="ecg-analysis-header">
+          <div class="analysis-status-wrap">
+            <span class="analysis-sublabel">ECG Signal Status:</span>
+            <span class="status-badge-live badge-lead-off" id="liveEcgStatusBadge">LEADS DETACHED</span>
+          </div>
+          <div class="analysis-quality-wrap">
+            <span class="analysis-sublabel">Signal Quality:</span>
+            <span class="quality-val" id="liveEcgQualityVal">Detached (LO+/LO-)</span>
+          </div>
+        </div>
+
+        <div class="ecg-components-row">
+          <div class="component-tile">
+            <span class="comp-label">P-Wave (Atrial)</span>
+            <span class="comp-val" id="liveCompPWave">--</span>
+          </div>
+          <div class="component-tile">
+            <span class="comp-label">QRS Complex (Ventricular)</span>
+            <span class="comp-val" id="liveCompQrs">-- ms</span>
+          </div>
+          <div class="component-tile">
+            <span class="comp-label">T-Wave (Repol)</span>
+            <span class="comp-val" id="liveCompTWave">--</span>
+          </div>
+          <div class="component-tile">
+            <span class="comp-label">R-R Regularity</span>
+            <span class="comp-val" id="liveCompRegularity">--%</span>
+          </div>
+        </div>
+
+        <!-- Highlighted Abnormal Waveform Alert (Visible when abnormal pattern detected) -->
+        <div class="ecg-pattern-alert hidden" id="liveEcgPatternAlert">
+          <div class="pattern-alert-icon">⚠️</div>
+          <div class="pattern-alert-content">
+            <strong id="liveEcgPatternTitle">Potentially Unusual ECG Pattern Detected:</strong>
+            <p id="liveEcgPatternReason">--</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Section: Diagnostic PPG Traces & Historical Charts -->
+    <div class="charts-grid">
+      <!-- Raw PPG Telemetry Chart -->
+      <section class="card chart-card">
+        <div class="card-header">
+          <h3 class="chart-title">PPG Optical Pulse (Red & IR)</h3>
+          <span class="card-badge">DEBUG TRACE</span>
+        </div>
+        <div class="chart-container">
+          <canvas id="ppgChart"></canvas>
+        </div>
+      </section>
+
+      <!-- Historical Trends Chart -->
+      <section class="card chart-card">
+        <div class="card-header">
+          <div class="header-with-badge">
+            <h3 class="chart-title">Vitals Trend History</h3>
+            <span class="card-badge">SESSION</span>
+          </div>
+          <div class="export-actions">
+            <button id="exportCsvBtn" class="btn btn-sm btn-primary">Export CSV</button>
+            <button id="clearHistoryBtn" class="btn btn-sm btn-outline">Clear</button>
+          </div>
+        </div>
+        <div class="chart-container">
+          <canvas id="historyChart"></canvas>
+        </div>
+      </section>
+    </div>
+
+    <!-- Clinical Data Recording & AI Predictive Health Engine -->
+    <section class="card health-recorder-section" id="healthRecorderSection">
+      <div class="card-header recorder-header">
+        <div class="header-with-badge">
+          <div class="rec-pulsing-badge">
+            <span class="rec-icon">⏺️</span>
+            <span class="rec-live-dot" id="recLiveDot"></span>
+          </div>
+          <div>
+            <h2 class="section-title">Clinical Telemetry Recording & AI Predictive Health Engine</h2>
+            <p class="section-subtitle">Continuous Multi-Parametric Telemetry Logging, 5-Year Cardiovascular Prognosis & Preventive Care Plan</p>
+          </div>
+        </div>
+        <div class="recorder-actions">
+          <!-- Anonymous Participant Metadata & Consent Bar -->
+          <div class="rec-meta-bar" id="recMetaBar">
+            <div class="meta-field">
+              <label for="participantIdInput">Participant ID:</label>
+              <div class="meta-input-group">
+                <input type="text" id="participantIdInput" value="PART-2026-001" class="meta-input" placeholder="PART-001">
+                <button type="button" id="btnGenParticipantId" class="btn btn-xs btn-outline" title="Generate New Anonymous ID">🔄</button>
+              </div>
+            </div>
+            <div class="meta-field">
+              <label for="participantAgeGroup">Age Group:</label>
+              <select id="participantAgeGroup" class="meta-select">
+                <option value="18–29 yrs" selected>18–29 yrs (Young Adult)</option>
+                <option value="30–44 yrs">30–44 yrs (Adult)</option>
+                <option value="45–59 yrs">45–59 yrs (Middle-Aged)</option>
+                <option value="60+ yrs">60+ yrs (Senior)</option>
+              </select>
+            </div>
+            <div class="meta-field">
+              <label for="recordingConditionInput">Condition:</label>
+              <select id="recordingConditionInput" class="meta-select">
+                <option value="Resting (Seated)" selected>Resting (Seated)</option>
+                <option value="Supine (Lying Down)">Supine (Lying Down)</option>
+                <option value="Post-Exercise Recovery">Post-Exercise</option>
+                <option value="Standing">Standing</option>
+                <option value="Controlled Breathing">Controlled Breathing</option>
+              </select>
+            </div>
+            <div class="meta-field consent-field">
+              <label class="consent-checkbox-label" title="Participant informed consent confirmed for research telemetry">
+                <input type="checkbox" id="participantConsentCheck" checked>
+                <span>Consent Confirmed</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="rec-subject-age-box">
+            <span class="preset-label">Age:</span>
+            <input type="number" id="patientAgeInput" min="15" max="95" value="22" class="age-input" title="Subject Chronological Age in Years">
+            <span class="age-unit">yrs</span>
+          </div>
+          <div class="rec-presets" id="recPresetsWrap">
+            <span class="preset-label">Duration:</span>
+            <button class="btn btn-sm btn-outline rec-preset-btn active" data-duration="30">30s Scan</button>
+            <button class="btn btn-sm btn-outline rec-preset-btn" data-duration="60">60s Full</button>
+            <button class="btn btn-sm btn-outline rec-preset-btn" data-duration="120">2m Deep</button>
+            <button class="btn btn-sm btn-outline rec-preset-btn" data-duration="0">Continuous</button>
+          </div>
+          <button id="btnStartRecord" class="btn btn-danger btn-glow">
+            <span id="btnRecordIcon">⏺️</span> <span id="btnRecordLabel">Start Recording</span>
+          </button>
+          <button id="btnCancelRecord" class="btn btn-outline hidden">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Live Recording Status Bar (Visible while recording) -->
+      <div id="recordingStatusBar" class="recording-status-bar hidden">
+        <div class="rec-timer-block">
+          <span class="rec-blinking-pill"><span class="rec-dot-anim"></span> RECORDING</span>
+          <span class="rec-timer-digits" id="recTimerDigits">00:30</span>
+        </div>
+        <div class="rec-progress-track">
+          <div class="rec-progress-fill" id="recProgressFill" style="width: 0%;"></div>
+        </div>
+        <div class="rec-live-metrics">
+          <div class="live-rec-chip"><span>Samples:</span> <strong id="recSampleCount">0</strong></div>
+          <div class="live-rec-chip"><span>Live HR:</span> <strong id="recLiveHr">--</strong> bpm</div>
+          <div class="live-rec-chip"><span>Live SpO₂:</span> <strong id="recLiveSpo2">--</strong>%</div>
+          <div class="live-rec-chip"><span>Est BP:</span> <strong id="recLiveBp">--/--</strong></div>
+        </div>
+      </div>
+
+      <!-- Predictive Health Results Panel (Shown after session analysis) -->
+      <div id="predictionResultsWrap" class="prediction-results-wrap hidden">
+        <!-- Banner with Overall Health Prognosis -->
+        <div class="prognosis-banner" id="prognosisBanner">
+          <div class="prognosis-left">
+            <span class="prognosis-icon" id="prognosisIcon">🩺</span>
+            <div class="prognosis-details">
+              <div class="prognosis-badge-row">
+                <span class="prognosis-pill success" id="prognosisRiskPill">Low Cardiovascular Risk</span>
+                <span class="session-ts-pill" id="prognosisTsPill">Recorded Just Now</span>
+              </div>
+              <h3 class="prognosis-headline" id="prognosisHeadline">Optimal Arterial Compliance & Hemodynamic Stability</h3>
+              <p class="prognosis-narrative" id="prognosisNarrative">Loading predictive health forecast...</p>
+            </div>
+          </div>
+          <div class="prognosis-scores">
+            <div class="score-card-mini">
+              <span class="mini-label">5-Yr Cardio Risk</span>
+              <span class="mini-val" id="valPredCardioRisk">--%</span>
+              <span class="mini-sub" id="subPredCardioRisk">Framingham Model</span>
+            </div>
+            <div class="score-card-mini">
+              <span class="mini-label">Vascular Age</span>
+              <span class="mini-val" id="valPredVascularAge">-- yrs</span>
+              <span class="mini-sub" id="subPredVascularAge">Biological Compliance</span>
+            </div>
+            <div class="score-card-mini">
+              <span class="mini-label">Vitality Score</span>
+              <span class="mini-val highlight-green" id="valPredVitality">--/100</span>
+              <span class="mini-sub" id="valPredVitalityGrade">Grade: --</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 Domain Prognostic Forecast Cards (Quad Grid) -->
+        <h4 class="subsection-title">Clinical Prognostic Forecasts (Next 3–5 Years)</h4>
+        <div class="forecasts-quad-grid">
+          <!-- 1. Hypertension -->
+          <div class="forecast-card card-htn">
+            <div class="fc-header">
+              <span class="fc-icon">🫀</span>
+              <h5>Hypertension & Arterial Elasticity</h5>
+              <span class="fc-badge" id="fcHtnBadge">Normal Compliance</span>
+            </div>
+            <p class="fc-text" id="fcHtnText">Assessing systolic pressure trajectories and systemic vascular resistance...</p>
+            <div class="fc-footer">
+              <span>Avg BP: <strong id="fcAvgBp">--/-- mmHg</strong></span>
+            </div>
+          </div>
+
+          <!-- 2. Arrhythmia -->
+          <div class="forecast-card card-arrhythmia">
+            <div class="fc-header">
+              <span class="fc-icon">⚡</span>
+              <h5>Cardiac Rhythm & SA-Node Stability</h5>
+              <span class="fc-badge" id="fcArrhythmiaBadge">Sinus Rhythm</span>
+            </div>
+            <p class="fc-text" id="fcArrhythmiaText">Evaluating R-R interval variation and chronotropic regularity...</p>
+            <div class="fc-footer">
+              <span>Avg HR: <strong id="fcAvgHr">-- BPM</strong> (Min: <span id="fcMinHr">--</span> / Max: <span id="fcMaxHr">--</span>)</span>
+            </div>
+          </div>
+
+          <!-- 3. Respiratory -->
+          <div class="forecast-card card-resp">
+            <div class="fc-header">
+              <span class="fc-icon">🫁</span>
+              <h5>Pulmonary Perfusion & Oxygen Reserve</h5>
+              <span class="fc-badge" id="fcRespBadge">Optimal Oxygenation</span>
+            </div>
+            <p class="fc-text" id="fcRespText">Analyzing alveolar-capillary diffusion and peripheral saturation reserve...</p>
+            <div class="fc-footer">
+              <span>Avg SpO₂: <strong id="fcAvgSpo2">--%</strong> (Min: <span id="fcMinSpo2">--</span>%)</span>
+            </div>
+          </div>
+
+          <!-- 4. Autonomic -->
+          <div class="forecast-card card-stress">
+            <div class="fc-header">
+              <span class="fc-icon">🧠</span>
+              <h5>Autonomic Resilience & Stress Recovery</h5>
+              <span class="fc-badge" id="fcStressBadge">High Vagal Tone</span>
+            </div>
+            <p class="fc-text" id="fcStressText">Quantifying parasympathetic RMSSD vagal tone and sympathetic allostatic load...</p>
+            <div class="fc-footer">
+              <span>HRV RMSSD: <strong id="fcAvgRmssd">-- ms</strong> | RR: <strong id="fcAvgRr">-- br/min</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Actionable Preventive Care Plan -->
+        <div class="prevention-plan-box">
+          <div class="plan-header">
+            <div class="plan-title-wrap">
+              <span class="plan-icon">📋</span>
+              <h4 class="plan-title">Personalized AI Preventive Health & Longevity Action Plan</h4>
+            </div>
+            <button id="btnExportSessionPdf" class="btn btn-sm btn-outline">🖨️ Print Clinical Summary</button>
+          </div>
+          <ul class="prevention-checklist" id="preventionChecklist">
+            <!-- Dynamically populated from backend preventionPlan -->
+          </ul>
+        </div>
+      </div>
+
+      <!-- Recorded Health Sessions History Log -->
+      <div class="sessions-history-card">
+        <div class="sessions-header">
+          <div class="title-with-count">
+            <h4 class="subsection-title">Recorded Health Sessions History (SQLite)</h4>
+            <span class="count-pill" id="sessionsCountBadge">0 Sessions Logged</span>
+          </div>
+          <div class="sessions-actions">
+            <button id="btnRefreshSessions" class="btn btn-sm btn-outline">🔄 Refresh</button>
+            <button id="btnClearSessions" class="btn btn-sm btn-outline-danger">🗑️ Clear All Sessions</button>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="clinical-data-table" id="sessionsDataTable">
+            <thead>
+              <tr>
+                <th>Date / Time</th>
+                <th>Participant</th>
+                <th>Condition</th>
+                <th>Duration</th>
+                <th>Avg HR</th>
+                <th>Avg SpO₂</th>
+                <th>Est BP (Exp)</th>
+                <th>Vitality</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsTableBody">
+              <tr>
+                <td colspan="9" class="empty-table-cell">
+                  No recorded sessions yet. Select a duration above and click "Start Recording" to capture telemetry and predict your health!
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cardiovascular Health, Vitality & Guided Biofeedback Suite -->
+    <section class="card health-suite-section" id="healthSuiteSection">
+      <div class="card-header">
+        <div class="header-with-badge">
+          <div class="health-pulse-icon">🫀</div>
+          <h2 class="section-title">Cardiovascular Vitality & Guided Biofeedback Suite</h2>
+          <span class="card-badge wellness-tag">CLINICAL WELLNESS</span>
+        </div>
+        <div class="suite-tabs">
+          <button class="suite-tab active" data-tab="pacer">🫁 Breath Pacer</button>
+          <button class="suite-tab" data-tab="vitality">📊 Vitality Breakdown</button>
+          <button class="suite-tab" data-tab="hemodynamics">🩺 Hemodynamics</button>
+        </div>
+      </div>
+
+      <!-- Tab 1: Guided Cardiac Coherence & Respiratory Pacer -->
+      <div class="suite-tab-content active" id="tabContentPacer">
+        <div class="pacer-grid">
+          <div class="pacer-visual-box">
+            <div class="pacer-orb-wrapper">
+              <div class="pacer-orb" id="pacerOrb">
+                <span class="pacer-text" id="pacerActionText">READY</span>
+                <span class="pacer-timer" id="pacerTimerText">4s</span>
+              </div>
+              <div class="pacer-ring"></div>
+            </div>
+            <div class="pacer-controls">
+              <button id="btnStartPacer" class="btn btn-primary">▶️ Start 2-Min Pacer</button>
+              <button id="btnPacerSound" class="btn btn-outline btn-sm">🔔 Tone: ON</button>
+            </div>
+          </div>
+          <div class="pacer-info-box">
+            <h3>Guided Respiration & Cardiac Synchrony (RSA)</h3>
+            <p>
+              Inhaling activates the sympathetic system (slight HR acceleration), while prolonged exhalation stimulates the <strong>Vagus Nerve</strong> (acetylcholine release), lowering blood pressure and slowing the pulse.
+            </p>
+            <div class="pacer-metrics-row">
+              <div class="pacer-metric-tile">
+                <span class="p-label">Cardiac Coherence:</span>
+                <span class="p-value" id="valCoherenceScore">88% (High)</span>
+              </div>
+              <div class="pacer-metric-tile">
+                <span class="p-label">Vagal Recovery Tone:</span>
+                <span class="p-value" id="valVagalTone">Robust</span>
+              </div>
+              <div class="pacer-metric-tile">
+                <span class="p-label">Estimated Respiration:</span>
+                <span class="p-value" id="valPacerRr">15 br/min</span>
+              </div>
+            </div>
+            <div class="pacer-tip">
+              💡 <em>Inhale deeply through your nose as the circle expands (4s), then exhale gently through pursed lips as it contracts (6s).</em>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Vitality Index Breakdown -->
+      <div class="suite-tab-content hidden" id="tabContentVitality">
+        <div class="vitality-breakdown-grid">
+          <div class="vitality-score-large">
+            <div class="big-score-ring">
+              <span class="big-score-num" id="suiteScoreNum">92</span>
+              <span class="big-score-denom">/100</span>
+            </div>
+            <div class="score-tier-label" id="suiteGradeLabel">A+ Optimal Vitality</div>
+            <p class="score-desc" id="suiteScoreDesc">All monitored cardiovascular parameters match healthy clinical guidelines.</p>
+          </div>
+          <div class="vitality-factors-list">
+            <div class="factor-row">
+              <span class="factor-name">Arterial Oxygenation (SpO₂)</span>
+              <div class="factor-bar-bg"><div class="factor-bar-fill" id="barSpo2" style="width: 98%;"></div></div>
+              <span class="factor-pts" id="ptsSpo2">35/35 pts</span>
+            </div>
+            <div class="factor-row">
+              <span class="factor-name">Resting Heart Rate (BPM)</span>
+              <div class="factor-bar-bg"><div class="factor-bar-fill" id="barHr" style="width: 90%;"></div></div>
+              <span class="factor-pts" id="ptsHr">27/30 pts</span>
+            </div>
+            <div class="factor-row">
+              <span class="factor-name">Blood Pressure Tier (PTT)</span>
+              <div class="factor-bar-bg"><div class="factor-bar-fill" id="barBp" style="width: 95%;"></div></div>
+              <span class="factor-pts" id="ptsBp">19/20 pts</span>
+            </div>
+            <div class="factor-row">
+              <span class="factor-name">Heart Rate Variability (HRV RMSSD)</span>
+              <div class="factor-bar-bg"><div class="factor-bar-fill" id="barHrv" style="width: 85%;"></div></div>
+              <span class="factor-pts" id="ptsHrv">13/15 pts</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Hemodynamics & Vascular Elasticity -->
+      <div class="suite-tab-content hidden" id="tabContentHemodynamics">
+        <div class="hemodynamics-grid">
+          <div class="hemo-card">
+            <h4>🩺 AHA Blood Pressure Category</h4>
+            <div class="hemo-value" id="hemoBpValue">118 / 76 mmHg</div>
+            <span class="hemo-badge normal" id="hemoBpBadge">Optimal Normal (&lt;120/80)</span>
+            <p class="hemo-text">Estimated non-invasively via photoplethysmogram Pulse Transit Time (PTT) and arterial wave velocity.</p>
+          </div>
+          <div class="hemo-card">
+            <h4>💧 Microvascular Hydration & Perfusion</h4>
+            <div class="hemo-value" id="hemoPiValue">3.2% PI</div>
+            <span class="hemo-badge normal" id="hemoHydrationBadge">Good Hydration & Vasodilation</span>
+            <p class="hemo-text" id="hemoHydrationText">Arterial pulsatile-to-nonpulsatile ratio confirms healthy capillary bed perfusion.</p>
+          </div>
+          <div class="hemo-card">
+            <h4>⚡ Double Product (Rate-Pressure Product)</h4>
+            <div class="hemo-value" id="hemoRppValue">88 RPP</div>
+            <span class="hemo-badge normal" id="hemoRppBadge">Low Myocardial Workload</span>
+            <p class="hemo-text">Product of Heart Rate and Systolic BP (HR &times; SBP / 100), reflecting myocardial oxygen demand.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Health Assistant & Clinical Intelligence Copilot -->
+    <section class="card ai-assistant-section">
+      <div class="card-header">
+        <div class="header-with-badge">
+          <div class="ai-sparkle-icon">✨</div>
+          <h2 class="section-title">PocketCare AI Health Assistant & Clinical Triage</h2>
+          <span class="ai-live-badge"><span class="blink-dot-purple"></span> AI Active</span>
+        </div>
+        <button id="btnGenerateReport" class="btn btn-sm btn-primary">Generate Health Report</button>
+      </div>
+
+      <!-- Live AI Vitals Triage Banner -->
+      <div class="ai-triage-card" id="aiTriageCard">
+        <div class="ai-triage-header">
+          <span class="ai-triage-badge badge-evaluating" id="aiTriageBadge">EVALUATING VITALS...</span>
+          <span class="ai-model-tag" id="aiModelTag">Biomedical AI Copilot</span>
+        </div>
+        <p class="ai-triage-summary" id="aiTriageSummary">
+          Analyzing cardiovascular rhythm and arterial oxygen saturation from live ESP32 sensors...
+        </p>
+        <div class="ai-sub-assessments" id="aiSubAssessments">
+          <div class="ai-assessment-pill">
+            <span class="pill-label">Cardiac Status:</span>
+            <span class="pill-value" id="aiCardiacStatus">Calculating...</span>
+          </div>
+          <div class="ai-assessment-pill">
+            <span class="pill-label">Oxygenation Status:</span>
+            <span class="pill-value" id="aiOxygenStatus">Calculating...</span>
+          </div>
+          <div class="ai-assessment-pill">
+            <span class="pill-label">Signal Quality (SQI):</span>
+            <span class="pill-value" id="aiSqiStatus">Active Stream</span>
+          </div>
+        </div>
+        <div class="ai-recommendations" id="aiRecommendationsWrap">
+          <strong>Clinical AI Recommendations:</strong>
+          <ul id="aiRecsList">
+            <li>Place your finger gently on the MAX30102 PPG sensor to initialize AI telemetry monitoring.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Experimental Disease-Risk Prediction & Screening Module -->
+      <div class="experimental-screening-card" id="experimentalScreeningCard">
+        <div class="screening-card-header">
+          <div class="screening-title-wrap">
+            <span class="screening-badge">EXPERIMENTAL RESEARCH</span>
+            <h3 class="section-title" style="font-size: 14px;">Experimental Disease-Risk Screening Module</h3>
+          </div>
+          <span class="quality-val" id="screenQualityBadge">Data Quality: Evaluating...</span>
+        </div>
+
+        <div class="screening-fields-grid">
+          <div class="screening-field-box full-width">
+            <span class="sf-label">1. Possible Health-Related Pattern</span>
+            <div class="sf-value highlight-pattern" id="screenPossiblePattern">Screening Inactive: Sensors Detached</div>
+          </div>
+
+          <div class="screening-field-box">
+            <span class="sf-label">2. Relevant Sensor Readings</span>
+            <div class="sf-value" id="screenRelevantReadings">AD8232 ECG: Detached | MAX30102 PPG: Inactive</div>
+          </div>
+
+          <div class="screening-field-box">
+            <span class="sf-label">3. Why The Pattern Was Detected</span>
+            <div class="sf-value" id="screenWhyDetected">Requires synchronized active cardiac electrical conduction and pulsatile blood flow.</div>
+          </div>
+
+          <div class="screening-field-box">
+            <span class="sf-label">4. Risk / Screening Category</span>
+            <div class="sf-value" id="screenRiskCategory">Data Acquisition Incomplete</div>
+          </div>
+
+          <div class="screening-field-box">
+            <span class="sf-label">5. Data Quality Assessment</span>
+            <div class="sf-value" id="screenDataQuality">Unavailable (Sensors Disconnected)</div>
+          </div>
+
+          <div class="screening-field-box full-width">
+            <span class="sf-label">6. Recommended Next Step</span>
+            <div class="sf-value" id="screenNextStep">Attach 3 ECG electrodes (RA, LA, RL) and place finger pad gently on the MAX30102 optical sensor.</div>
+          </div>
+        </div>
+
+        <div class="screening-disclaimer">
+          ⚠️ <strong>EXPERIMENTAL RESEARCH DISCLAIMER:</strong> This module uses physiological signal algorithms for educational and research screening only. It is NOT a medical device and does NOT provide medical diagnoses of heart attack, heart disease, arrhythmia, hypertension, or any other disease. Consult a licensed physician for clinical evaluations.
+        </div>
+      </div>
+
+      <!-- Interactive AI Chat / Consultation Box -->
+      <div class="ai-chat-container">
+        <div class="ai-chat-header">
+          <span>Ask AI about your health readings:</span>
+          <div class="ai-quick-prompts">
+            <button class="prompt-chip" data-query="Explain my current heart rate and SpO2 readings">Explain my vitals</button>
+            <button class="prompt-chip" data-query="Is my heart rate in normal range?">Is my heart rate normal?</button>
+            <button class="prompt-chip" data-query="What does my SpO2 percentage indicate?">Analyze my SpO₂</button>
+            <button class="prompt-chip" data-query="What do the P, QRS, and T waves mean on my ECG?">Explain ECG waves</button>
+            <button class="prompt-chip" data-query="Screen my current sensor readings for disease risk patterns">Screen disease risk</button>
+          </div>
+        </div>
+        <div class="ai-chat-messages" id="aiChatMessages">
+          <div class="chat-message bot">
+            <div class="chat-avatar">AI</div>
+            <div class="chat-bubble">
+              Hello! I am your <strong>PocketCare AI Health Assistant</strong>. I am monitoring your live ECG waveform, heart rate, and SpO₂ in real time. Ask me anything about your readings or click a prompt above!
+            </div>
+          </div>
+        </div>
+        <form id="aiChatForm" class="ai-chat-input-bar">
+          <input type="text" id="aiChatInput" placeholder="e.g. Why is my heart rate 95 bpm? Is that normal?" autocomplete="off">
+          <button type="submit" class="btn btn-primary" id="aiChatSubmitBtn">Ask AI</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Hardware Diagnostics & Telemetry Panel -->
+    <section class="card telemetry-panel">
+      <div class="card-header">
+        <h3 class="chart-title">ESP32 Hardware & Diagnostics Telemetry</h3>
+        <span class="card-badge">SYSTEM HEALTH</span>
+      </div>
+      <div class="telemetry-grid">
+        <div class="telemetry-item">
+          <span class="telemetry-label">ESP32 IP Address</span>
+          <span class="telemetry-value" id="diagIp">--</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Wi-Fi RSSI Signal</span>
+          <span class="telemetry-value" id="diagRssi">-- dBm</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Free Heap SRAM</span>
+          <span class="telemetry-value" id="diagHeap">-- bytes</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">System Uptime</span>
+          <span class="telemetry-value" id="diagUptime">-- s</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">I2C OLED Display</span>
+          <span class="telemetry-value status-badge" id="diagOled">Checking</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">MAX30102 PPG IC</span>
+          <span class="telemetry-value status-badge" id="diagPpg">Checking</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">AD8232 ECG State</span>
+          <span class="telemetry-value status-badge" id="diagEcg">Active</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Session Samples</span>
+          <span class="telemetry-value" id="diagSessionSamples">0</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Clinical Threshold Alarm Banner -->
+  <div id="clinicalAlarmBanner" class="alert-banner alert-alarm hidden">
+    <div class="alert-icon">🚨</div>
+    <div class="alert-text">
+      <strong id="alarmBannerTitle">CLINICAL VITAL LIMIT EXCEEDED:</strong>
+      <span id="alarmBannerDetail">Heart rate or SpO2 out of configured safe range!</span>
+    </div>
+  </div>
+
+  <!-- Alarms Configuration Modal -->
+  <div id="alarmModal" class="modal-overlay hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>Clinical Alarm Thresholds</h3>
+        <button id="closeAlarmModalBtn" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Configure physiological warning thresholds. An audio chime and visual alert will fire if vitals cross these limits.</p>
+        <div class="form-group">
+          <label for="alarmHighHr">High Heart Rate Alarm: <span id="lblHighHr">110 BPM</span></label>
+          <input type="range" id="alarmHighHr" min="80" max="160" value="110" step="5">
+        </div>
+        <div class="form-group">
+          <label for="alarmLowHr">Low Heart Rate Alarm: <span id="lblLowHr">50 BPM</span></label>
+          <input type="range" id="alarmLowHr" min="40" max="70" value="50" step="5">
+        </div>
+        <div class="form-group">
+          <label for="alarmLowSpo2">Low SpO₂ Alarm: <span id="lblLowSpo2">92%</span></label>
+          <input type="range" id="alarmLowSpo2" min="85" max="95" value="92" step="1">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="saveAlarmSettingsBtn" class="btn btn-primary">Save & Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10-Second Diagnostic ECG Scan Modal -->
+  <div id="ecgScanModal" class="modal-overlay hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="badge-pulse">ECG RECORDING</span>
+          <h3>10-Second Lead-I Diagnostic ECG Report</h3>
+        </div>
+        <button id="closeEcgScanModalBtn" class="close-btn">&times;</button>
+      </div>
+      
+      <div class="modal-body">
+        <!-- Progress Bar for 10-Second Scan -->
+        <div id="ecgRecordingStatusBlock" class="recording-status-box">
+          <div class="status-top">
+            <span id="ecgCountdownText">Recording ECG Rhythm Strip: 10s remaining...</span>
+            <span class="scan-anim-dot"></span>
+          </div>
+          <div class="scan-progress-bar">
+            <div id="ecgScanProgressBarFill" class="scan-progress-fill" style="width: 0%"></div>
+          </div>
+          <p class="scan-instruction">Keep still and breathe normally. Electrodes (RA, LA, RL) are actively sampling at 100 Hz.</p>
+        </div>
+
+        <!-- Diagnostic Report Results (Shown when 10s finishes) -->
+        <div id="ecgReportResultBlock" class="report-result-box hidden">
+          <!-- Captured Rhythm Strip Canvas -->
+          <div class="captured-strip-wrapper">
+            <div class="strip-header">
+              <span>Captured 10-Second Lead-I Strip (100 Hz ADC)</span>
+              <span id="stripBeatsLabel">Beats Detected: --</span>
+            </div>
+            <canvas id="capturedStripCanvas" width="900" height="180"></canvas>
+          </div>
+
+          <!-- Quantitative Metrics Table -->
+          <div class="ecg-metrics-grid">
+            <div class="ecg-metric-tile">
+              <span class="tile-label">Mean Ventricular Rate</span>
+              <span class="tile-val" id="diagMeanHr">-- BPM</span>
+            </div>
+            <div class="ecg-metric-tile">
+              <span class="tile-label">Min / Max Range</span>
+              <span class="tile-val" id="diagMinMaxHr">-- / -- BPM</span>
+            </div>
+            <div class="ecg-metric-tile">
+              <span class="tile-label">R-R Regularity (SDNN)</span>
+              <span class="tile-val" id="diagSdnn">-- ms</span>
+            </div>
+            <div class="ecg-metric-tile">
+              <span class="tile-label">Estimated QRS Width</span>
+              <span class="tile-val" id="diagQrsWidth">85 ms (Narrow)</span>
+            </div>
+          </div>
+
+          <!-- Rhythm Classification Badge & Exact Status -->
+          <div class="rhythm-banner" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <span class="rhythm-tag" id="diagRhythmClass">Evaluating Rhythm...</span>
+            <span class="rhythm-status-exact badge-inconclusive" id="diagStatusExact">INCONCLUSIVE ECG</span>
+          </div>
+
+          <!-- Identified P, QRS, T Wave Components Grid -->
+          <div class="diag-components-grid" style="margin-top: 12px; margin-bottom: 12px;">
+            <div class="diag-comp-tile">
+              <span class="dcomp-title">P-Wave (Atrial)</span>
+              <span class="dcomp-val" id="diagCompP">Detecting...</span>
+            </div>
+            <div class="diag-comp-tile">
+              <span class="dcomp-title">QRS Complex</span>
+              <span class="dcomp-val" id="diagCompQRS">Detecting...</span>
+            </div>
+            <div class="diag-comp-tile">
+              <span class="dcomp-title">T-Wave (Repol)</span>
+              <span class="dcomp-val" id="diagCompT">Detecting...</span>
+            </div>
+            <div class="diag-comp-tile">
+              <span class="dcomp-title">Signal Quality</span>
+              <span class="dcomp-val" id="diagCompQuality">Checking...</span>
+            </div>
+          </div>
+
+          <!-- Highlighted Unusual Patterns Callout -->
+          <div class="diag-highlights-box hidden" id="diagHighlightsBox">
+            <div class="highlight-box-header">
+              <span class="highlight-icon">⚠️</span>
+              <strong id="diagHighlightTitle">Flagged Waveform Patterns & Rationale:</strong>
+            </div>
+            <ul id="diagHighlightList" class="highlight-reasons-list"></ul>
+          </div>
+
+          <!-- What Is Going On Inside The Body (Clinical Breakdown) -->
+          <div class="what-is-going-on-card">
+            <h4>🫀 What Is Going On Inside The Heart:</h4>
+            <p id="diagWhatIsGoingOn">
+              Analyzing electrophysiological conduction through the Sinoatrial (SA) node, AV node, and Purkinje fibers...
+            </p>
+            <div class="recommendation-box">
+              <strong>Clinical Action / Recommendation:</strong>
+              <span id="diagRecommendation">--</span>
+            </div>
+            <p class="diag-disclaimer">⚠️ Experimental research screening tool. Not a medical device or certified clinical diagnosis.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="reScanEcgBtn" class="btn btn-outline">Re-Scan (10s)</button>
+        <button id="printEcgReportBtn" class="btn btn-primary">🖨️ Print ECG Report</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Access & QR Code Modal -->
+  <div class="modal-overlay hidden" id="mobileModal">
+    <div class="modal-dialog mobile-modal-dialog">
+      <div class="modal-header">
+        <div class="modal-title-with-icon">
+          <span class="modal-title-icon">📱</span>
+          <div>
+            <h3>Open PocketCare on Mobile Phone</h3>
+            <span class="modal-subtitle">Live Real-Time Telemetry on iPhone, Android or Tablet</span>
+          </div>
+        </div>
+        <button id="closeMobileModalBtn" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body mobile-modal-body">
+        <div class="mobile-qr-section">
+          <div class="qr-code-box" id="qrCodeContainer">
+            <!-- Rendered by QRCode.js -->
+          </div>
+          <div class="qr-url-row">
+            <input type="text" id="mobileUrlDisplay" readonly value="http://10.211.202.31:8090">
+            <button id="copyMobileUrlBtn" class="btn btn-sm btn-primary">📋 Copy</button>
+          </div>
+          <span class="qr-scan-hint">📷 Point your phone's camera at this QR code to open</span>
+        </div>
+
+        <div class="mobile-methods-list">
+          <div class="method-card">
+            <div class="method-badge">METHOD 1</div>
+            <div class="method-content">
+              <strong>Same Local Wi-Fi Network</strong>
+              <p>Ensure phone and Mac are connected to the same Wi-Fi router. Open <code>http://10.211.202.31:8090</code> in Safari or Chrome.</p>
+            </div>
+          </div>
+
+          <div class="method-card highlight">
+            <div class="method-badge star">★ FIX</div>
+            <div class="method-content">
+              <strong>Hostel / College / Jio Wi-Fi Fix (AP Client Isolation)</strong>
+              <p>If your phone cannot open the link on university or hostel Wi-Fi, the router enforces <em>Client Isolation</em> (drops device-to-device packets).<br>
+              <strong>Fix:</strong> Turn ON <strong>Personal Hotspot</strong> on your phone &rarr; Connect your Mac to your phone's Hotspot &rarr; Refresh and open the URL!</p>
+            </div>
+          </div>
+
+          <div class="method-card">
+            <div class="method-badge">METHOD 2</div>
+            <div class="method-content">
+              <strong>Direct ESP32 Wi-Fi Mode (No Router Needed)</strong>
+              <p>Connect phone directly to ESP32 Wi-Fi: <strong>PocketCare-AP</strong> (Password: <code>12345678</code>), then open <code>http://192.168.4.1</code> in your mobile browser.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Emergency Clinical Alert Modal -->
+  <div class="modal-overlay hidden" id="emergencyModal">
+    <div class="modal-dialog emergency-dialog">
+      <div class="modal-header emergency-header">
+        <div class="modal-title-with-icon">
+          <span class="emergency-icon-pulse">🚨</span>
+          <div>
+            <h3>CRITICAL BIOMEDICAL TRIAGE ALERT</h3>
+            <span class="modal-subtitle">Physiological Vitals Outside Safe Adult Clinical Baseline</span>
+          </div>
+        </div>
+        <button id="closeEmergencyModalBtn" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="emergency-vitals-box">
+          <div class="em-stat"><span class="em-lbl">Heart Rate:</span> <strong id="emValHr">-- bpm</strong></div>
+          <div class="em-stat"><span class="em-lbl">SpO₂:</span> <strong id="emValSpo2">-- %</strong></div>
+          <div class="em-stat"><span class="em-lbl">Blood Pressure:</span> <strong id="emValBp">-- mmHg</strong></div>
+        </div>
+        <div class="emergency-alert-msg" id="emAlertMsg">
+          Arterial oxygen saturation or heart rate has reached critical warning parameters.
+        </div>
+        <div class="emergency-protocols">
+          <h4>Immediate First-Aid Protocols:</h4>
+          <ul>
+            <li>Sit or place patient in upright <strong>High Fowler's Position</strong> to optimize lung expansion.</li>
+            <li>Take slow, controlled diaphragmatic breaths (4s inhale, 6s exhale).</li>
+            <li>If symptomatic (chest pressure, severe shortness of breath, dizziness), contact emergency healthcare services immediately.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="dismissEmergencyBtn" class="btn btn-outline">Acknowledge & Dismiss</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Recorded Health Session Detail & Analysis Breakdown -->
+  <div class="modal hidden" id="sessionDetailModal">
+    <div class="modal-overlay" id="closeSessionDetailOverlay"></div>
+    <div class="modal-content modal-xl">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-icon">📊</span>
+          <div>
+            <h3 class="modal-title" id="modalSessionTitle">Participant Session Details & Waveform Playback</h3>
+            <span class="modal-subtitle" id="modalSessionSubtitle">Multi-Parametric Physiological Research Telemetry</span>
+          </div>
+        </div>
+        <button class="modal-close" id="closeSessionDetailBtn">&times;</button>
+      </div>
+      <div class="modal-body" id="sessionDetailModalBody">
+        <!-- Dynamically injected -->
+      </div>
+      <div class="modal-footer">
+        <button id="modalExportJsonBtn" class="btn btn-outline">⬇️ Export Complete JSON</button>
+        <button id="modalExportCsvBtn" class="btn btn-outline">📊 Export Time-Series CSV</button>
+        <button id="modalPrintSessionBtn" class="btn btn-primary">🖨️ Export PDF Summary</button>
+        <button id="modalCloseSessionBtn" class="btn btn-outline">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable Clinical Consultation Summary (Only visible when printing / PDF export) -->
+  <section class="printable-report" id="printableReport">
+    <div class="report-header">
+      <div class="report-title-block">
+        <h1>POCKETCARE CLINICAL TELEMETRY CONSULTATION REPORT</h1>
+        <p>College Capstone Engineering Biomedical Assessment | Single-Lead ECG + Reflectance Photometry</p>
+      </div>
+      <div class="report-meta-block">
+        <div><strong>Date/Time:</strong> <span id="printReportDate">--</span></div>
+        <div><strong>Station ID:</strong> ESP32-BIO-01</div>
+        <div><strong>Telemetry Source:</strong> <span id="printReportSource">USB Bridge</span></div>
+      </div>
+    </div>
+
+    <hr class="report-divider">
+
+    <div class="report-patient-info">
+      <div class="patient-field"><strong>Subject Type:</strong> Volunteer / Academic Evaluation</div>
+      <div class="patient-field"><strong>Lead Array:</strong> Lead-I Einthoven (RA, LA, RL)</div>
+      <div class="patient-field"><strong>Sample Frequency:</strong> 100 Hz ECG / 50 Hz PPG</div>
+    </div>
+
+    <div class="report-vitals-table">
+      <h3>Snapshot of Captured Hemodynamic Parameters</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Parameter</th>
+            <th>Measured Value</th>
+            <th>Target Clinical Baseline</th>
+            <th>Biomedical Classification</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Heart Rate (BPM)</td>
+            <td id="printValHr">-- bpm</td>
+            <td>60 – 100 bpm</td>
+            <td id="printClassHr">Normal Sinus Rhythm</td>
+          </tr>
+          <tr>
+            <td>Arterial SpO₂ (%)</td>
+            <td id="printValSpo2">-- %</td>
+            <td>&ge; 95%</td>
+            <td id="printClassSpo2">Optimal Hemoglobin Saturation</td>
+          </tr>
+          <tr>
+            <td>Heart Rate Variability (RMSSD)</td>
+            <td id="printValHrv">-- ms</td>
+            <td>25 – 65 ms</td>
+            <td id="printClassHrv">Autonomic Tone</td>
+          </tr>
+          <tr>
+            <td>Perfusion Index (PI)</td>
+            <td id="printValPi">-- %</td>
+            <td>0.5 – 7.0%</td>
+            <td id="printClassPi">Adequate Peripheral Perfusion</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="report-ai-summary">
+      <h3>Clinical AI Triage & Observations</h3>
+      <p id="printAiSummary">Continuous vital signs evaluated against AHA/WHO parameters.</p>
+    </div>
+
+    <div class="report-signature-block">
+      <div class="signature-line">
+        <span>Biomedical Evaluator / Engineering Candidate</span>
+      </div>
+      <div class="signature-line">
+        <span>Department Faculty Examiner / Evaluator</span>
+      </div>
+    </div>
+
+    <div class="report-disclaimer">
+      ⚠️ <strong>Educational Prototype Notice</strong>: This document was generated automatically by the PocketCare embedded telemetry prototype. It is intended strictly for academic demonstration and not clinical diagnosis or medical therapy.
+    </div>
+  </section>
+
+  <footer class="app-footer">
+    <div><strong>PocketCare</strong> — College Capstone Project | Embedded Biomarker Telemetry Node</div>
+    <div class="footer-links">
+      <span>Hardware: ESP32 + AD8232 + MAX30102 + SSD1306</span>
+    </div>
+  </footer>
+
+  <script src="js/qrcode.min.js?v=2.0.9"></script>
+  <script src="js/ecg_chart.js?v=2.0.9"></script>
+  <script src="js/ppg_chart.js?v=2.0.9"></script>
+  <script src="js/app.js?v=2.0.9"></script>
+</body>
+</html>
