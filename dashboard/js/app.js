@@ -514,10 +514,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Update dynamic Mobile IP & QR Code if changed
     if (data.localIp && data.localIp !== state.lastKnownIp) {
       state.lastKnownIp = data.localIp;
-      const isTunnel = window.location.protocol === 'https:';
-      const mobileUrl = isTunnel ? window.location.origin : `http://${data.localIp}:8090`;
+      const mobileUrl = getMobileAccessUrl(data.localIp);
       if (headerMobileIp) headerMobileIp.textContent = mobileUrl;
       if (mobileUrlDisplay) mobileUrlDisplay.value = mobileUrl;
+      const m1Url = document.getElementById('mobileMethod1Url');
+      if (m1Url) m1Url.textContent = mobileUrl;
       renderQrCode(mobileUrl);
     }
 
@@ -1435,11 +1436,26 @@ document.addEventListener('DOMContentLoaded', () => {
   let ecgSessionStartTime = 0;
   const ECG_RECORDING_DURATION_MS = 10000; // 10 seconds
 
-  // Update Mobile Link with detected Mac local IP
+  function getMobileAccessUrl(localIp) {
+    const isHttpsOrPublic = window.location.protocol === 'https:' ||
+      (!['localhost', '127.0.0.1'].includes(window.location.hostname) && !/^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname));
+    if (isHttpsOrPublic) return window.location.origin;
+    const ip = localIp || (window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname);
+    const portPart = window.location.port ? `:${window.location.port}` : ':8090';
+    return `http://${ip}${portPart}`;
+  }
+
+  // Update Mobile Link with detected public/local URL
   fetch('/api/status').then(r => r.json()).then(d => {
-    if (d.localIp && mobileAccessPill) {
-      mobileAccessPill.href = `http://${d.localIp}:8090`;
-      mobileAccessPill.textContent = `📱 Mobile: http://${d.localIp}:8090`;
+    if (d.localIp) state.lastKnownIp = d.localIp;
+    const url = getMobileAccessUrl(d.localIp);
+    if (headerMobileIp) headerMobileIp.textContent = url;
+    if (mobileUrlDisplay) mobileUrlDisplay.value = url;
+    const m1Url = document.getElementById('mobileMethod1Url');
+    if (m1Url) m1Url.textContent = url;
+    if (mobileAccessPill) {
+      mobileAccessPill.href = url;
+      mobileAccessPill.textContent = `📱 Mobile: ${url}`;
     }
   }).catch(() => {});
 
@@ -1728,9 +1744,10 @@ document.addEventListener('DOMContentLoaded', () => {
     btnOpenMobileModal.addEventListener('click', () => {
       if (mobileModal) {
         mobileModal.classList.remove('hidden');
-        const curIp = state.lastKnownIp || '10.211.202.31';
-        const url = `http://${curIp}:8090`;
+        const url = getMobileAccessUrl(state.lastKnownIp);
         if (mobileUrlDisplay) mobileUrlDisplay.value = url;
+        const m1Url = document.getElementById('mobileMethod1Url');
+        if (m1Url) m1Url.textContent = url;
         renderQrCode(url);
       }
     });
