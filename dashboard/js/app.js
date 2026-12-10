@@ -45,7 +45,9 @@ document.addEventListener('DOMContentLoaded', () => {
     recordTimer: null,
     recordedSamples: [],
     sessionsHistory: [],
-    currentSessionAnalysis: null
+    currentSessionAnalysis: null,
+    latestVitals: null,
+    workerShiftLogs: []
   };
 
   // UI Element References
@@ -725,9 +727,26 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
           bpStatusText.textContent = 'Stage 1 Hypertension';
         }
+        state.latestVitals = {
+          hr: Math.round(hr),
+          spo2: (data.spo2Percent && data.spo2Percent > 0) ? Math.round(data.spo2Percent) : 98,
+          sbp: Math.round(sbp),
+          dbp: Math.round(dbp),
+          fingerDetected: true,
+          updatedAt: Date.now()
+        };
+        const livePrev = document.getElementById('workerLivePreviewText');
+        if (livePrev) {
+          livePrev.textContent = `HR ${state.latestVitals.hr} bpm | SpO₂ ${state.latestVitals.spo2}% | BP ${state.latestVitals.sbp}/${state.latestVitals.dbp} mmHg`;
+        }
       } else {
         valBloodPressure.textContent = '-- / --';
         bpStatusText.textContent = isFinger ? 'Detecting pulse wave...' : 'Awaiting finger contact';
+        state.latestVitals = null;
+        const livePrev = document.getElementById('workerLivePreviewText');
+        if (livePrev) {
+          livePrev.textContent = isFinger ? 'Detecting HR & BP... hold finger steady' : 'Place worker finger on sensor...';
+        }
       }
     }
 
@@ -2997,6 +3016,385 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Load session history on startup
   loadSessionHistory();
+
+  // ==========================================================================
+  // Industrial Worker Shift Check-In & Check-Out Comparison System
+  // ==========================================================================
+  const WORKER_STORAGE_KEY = 'pocketcare_worker_shift_logs_v1';
+  const btnOpenWorkerShift = document.getElementById('btnOpenWorkerShift');
+  const workerShiftSection = document.getElementById('workerShiftSection');
+  const workerNameInput = document.getElementById('workerNameInput');
+  const workerIdInput = document.getElementById('workerIdInput');
+  const workerNamesDatalist = document.getElementById('workerNamesDatalist');
+  const btnWorkerCheckIn = document.getElementById('btnWorkerCheckIn');
+  const btnWorkerCheckOut = document.getElementById('btnWorkerCheckOut');
+  const btnExportWorkerCsv = document.getElementById('btnExportWorkerCsv');
+  const btnClearWorkerLogs = document.getElementById('btnClearWorkerLogs');
+  const workerFeedbackToast = document.getElementById('workerFeedbackToast');
+  const workerShiftTableBody = document.getElementById('workerShiftTableBody');
+  const workerComparisonBanner = document.getElementById('workerComparisonBanner');
+
+  if (btnOpenWorkerShift && workerShiftSection) {
+    btnOpenWorkerShift.addEventListener('click', () => {
+      workerShiftSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (workerNameInput) workerNameInput.focus();
+    });
+  }
+
+  function showWorkerToast(msg, isError = false) {
+    if (!workerFeedbackToast) return;
+    workerFeedbackToast.textContent = msg;
+    workerFeedbackToast.className = `worker-feedback-toast${isError ? ' error' : ''}`;
+    workerFeedbackToast.classList.remove('hidden');
+    clearTimeout(state._workerToastTimer);
+    state._workerToastTimer = setTimeout(() => {
+      workerFeedbackToast.classList.add('hidden');
+    }, 5500);
+  }
+
+  function escapeHtmlText(str) {
+    return String(str || '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function fmtSigned(val, unit = '') {
+    if (val === null || val === undefined || Number.isNaN(val)) return '--';
+    const sign = val > 0 ? '+' : '';
+    return `${sign}${val}${unit}`;
+  }
+
+  function computeLocalVerdict(inHr, inSpo2, inSbp, inDbp, outHr, outSpo2, outSbp, outDbp) {
+    const hrDiff = outHr - inHr;
+    const spo2Diff = outSpo2 - inSpo2;
+    const sbpDiff = outSbp - inSbp;
+    const dbpDiff = outDbp - inDbp;
+    let verdict;
+    if (outSbp >= 140 || outSpo2 < 94 || sbpDiff >= 12 || hrDiff >= 20 || spo2Diff <= -3) {
+      verdict = `Elevated Shift Strain (${fmtSigned(sbpDiff)}/${fmtSigned(dbpDiff)} mmHg BP, ${fmtSigned(hrDiff)} bpm HR) — Rest & Hydration Advised`;
+    } else if (Math.abs(sbpDiff) >= 6 || Math.abs(hrDiff) >= 10 || spo2Diff <= -2) {
+      verdict = `Moderate Shift Exertion (${fmtSigned(sbpDiff)}/${fmtSigned(dbpDiff)} mmHg BP, ${fmtSigned(hrDiff)} bpm HR) — Monitor Recovery`;
+    } else {
+      verdict = `Stable Shift Vitals (${fmtSigned(sbpDiff)}/${fmtSigned(dbpDiff)} mmHg BP, ${fmtSigned(hrDiff)} bpm HR) — Fit & Balanced`;
+    }
+    return { hrDiff, spo2Diff, sbpDiff, dbpDiff, verdict };
+  }
+
+  function saveWorkerLogsLocal(logs) {
+    try {
+      localStorage.setItem(WORKER_STORAGE_KEY, JSON.stringify(logs || []));
+    } catch (e) { /* ignore quota */ }
+  }
+
+  function getWorkerLogsLocal() {
+    try {
+      return JSON.parse(localStorage.getItem(WORKER_STORAGE_KEY) || '[]');
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function loadWorkerShiftLogs() {
+    let localLogs = getWorkerLogsLocal();
+    try {
+      const resp = await fetch('/api/workers/logs');
+      if (resp.ok) {
+        const remoteLogs = await resp.json();
+        const keyOf = r => `${(r.workerName || '').trim().toLowerCase()}|${r.shiftDate}|${r.checkinTime}`;
+        const map = new Map();
+        remoteLogs.forEach(r => map.set(keyOf(r), r));
+        localLogs.forEach(r => {
+          const k = keyOf(r);
+          if (!map.has(k) || (map.get(k).status === 'CHECKED_IN' && r.status === 'COMPLETED')) {
+            map.set(k, r);
+          }
+        });
+        state.workerShiftLogs = Array.from(map.values()).sort((a, b) => (b.id || 0) - (a.id || 0));
+        saveWorkerLogsLocal(state.workerShiftLogs);
+        renderWorkerShiftTable();
+        return;
+      }
+    } catch (e) { /* fallback to local */ }
+    state.workerShiftLogs = localLogs;
+    renderWorkerShiftTable();
+  }
+
+  function showWorkerComparison(rec) {
+    if (!workerComparisonBanner || !rec) return;
+    workerComparisonBanner.classList.remove('hidden');
+
+    const titleEl = document.getElementById('compWorkerTitle');
+    const timeEl = document.getElementById('compTimeSpan');
+    const bpInEl = document.getElementById('compBpIn');
+    const bpOutEl = document.getElementById('compBpOut');
+    const bpDiffEl = document.getElementById('compBpDiff');
+    const hrInEl = document.getElementById('compHrIn');
+    const hrOutEl = document.getElementById('compHrOut');
+    const hrDiffEl = document.getElementById('compHrDiff');
+    const spInEl = document.getElementById('compSpo2In');
+    const spOutEl = document.getElementById('compSpo2Out');
+    const spDiffEl = document.getElementById('compSpo2Diff');
+    const verdictEl = document.getElementById('compVerdictBar');
+
+    if (titleEl) titleEl.textContent = `${rec.workerName}${rec.workerId ? ` (${rec.workerId})` : ''} — ${rec.shiftDate}`;
+    if (timeEl) timeEl.textContent = `Morning: ${rec.checkinTime}  →  Leaving: ${rec.checkoutTime || 'Pending Check-Out'}`;
+
+    if (bpInEl) bpInEl.textContent = `${rec.checkinSbp}/${rec.checkinDbp}`;
+    if (bpOutEl) bpOutEl.textContent = rec.checkoutSbp ? `${rec.checkoutSbp}/${rec.checkoutDbp}` : '--/--';
+    if (bpDiffEl) {
+      if (rec.status === 'COMPLETED') {
+        bpDiffEl.textContent = `Diff: ${fmtSigned(rec.sbpDiff)} / ${fmtSigned(rec.dbpDiff)} mmHg`;
+        bpDiffEl.className = `comp-diff-pill ${Math.abs(rec.sbpDiff) >= 12 ? 'danger' : (Math.abs(rec.sbpDiff) >= 6 ? 'warn' : '')}`;
+      } else {
+        bpDiffEl.textContent = 'Awaiting Leaving Check-Out';
+        bpDiffEl.className = 'comp-diff-pill warn';
+      }
+    }
+
+    if (hrInEl) hrInEl.textContent = `${rec.checkinHr}`;
+    if (hrOutEl) hrOutEl.textContent = rec.checkoutHr ? `${rec.checkoutHr}` : '--';
+    if (hrDiffEl) {
+      if (rec.status === 'COMPLETED') {
+        hrDiffEl.textContent = `Diff: ${fmtSigned(rec.hrDiff, ' bpm')}`;
+        hrDiffEl.className = `comp-diff-pill ${rec.hrDiff >= 20 ? 'danger' : (Math.abs(rec.hrDiff) >= 10 ? 'warn' : '')}`;
+      } else {
+        hrDiffEl.textContent = 'Awaiting Leaving Check-Out';
+        hrDiffEl.className = 'comp-diff-pill warn';
+      }
+    }
+
+    if (spInEl) spInEl.textContent = `${rec.checkinSpo2}%`;
+    if (spOutEl) spOutEl.textContent = rec.checkoutSpo2 ? `${rec.checkoutSpo2}%` : '--%';
+    if (spDiffEl) {
+      if (rec.status === 'COMPLETED') {
+        spDiffEl.textContent = `Diff: ${fmtSigned(rec.spo2Diff, '%')}`;
+        spDiffEl.className = `comp-diff-pill ${rec.spo2Diff <= -3 ? 'danger' : (rec.spo2Diff <= -2 ? 'warn' : '')}`;
+      } else {
+        spDiffEl.textContent = 'Awaiting Leaving Check-Out';
+        spDiffEl.className = 'comp-diff-pill warn';
+      }
+    }
+
+    if (verdictEl) {
+      verdictEl.textContent = rec.shiftHealthVerdict || 'Morning vitals saved.';
+      const isWarn = (rec.shiftHealthVerdict || '').includes('Strain') || (rec.shiftHealthVerdict || '').includes('Exertion');
+      verdictEl.className = `comp-verdict-bar${isWarn ? ' warn' : ''}`;
+    }
+  }
+
+  function renderWorkerShiftTable() {
+    if (workerNamesDatalist) {
+      const uniqueNames = [...new Set(state.workerShiftLogs.map(r => r.workerName).filter(Boolean))];
+      workerNamesDatalist.innerHTML = uniqueNames.map(n => `<option value="${escapeHtmlText(n)}">`).join('');
+    }
+    if (!workerShiftTableBody) return;
+    if (!state.workerShiftLogs || state.workerShiftLogs.length === 0) {
+      workerShiftTableBody.innerHTML = `<tr><td colspan="7" class="empty-table-cell">No worker shift logs yet. Enter a worker's name, place finger on sensor, and click "🌅 Check-In (Arrival)".</td></tr>`;
+      return;
+    }
+
+    workerShiftTableBody.innerHTML = state.workerShiftLogs.map((rec, idx) => {
+      const inCell = `<div><strong>${rec.checkinTime}</strong></div><div style="font-size:11px;color:#94a3b8;">BP ${rec.checkinSbp}/${rec.checkinDbp} · HR ${rec.checkinHr} · ${rec.checkinSpo2}%</div>`;
+      const outCell = rec.status === 'COMPLETED'
+        ? `<div><strong>${rec.checkoutTime}</strong></div><div style="font-size:11px;color:#94a3b8;">BP ${rec.checkoutSbp}/${rec.checkoutDbp} · HR ${rec.checkoutHr} · ${rec.checkoutSpo2}%</div>`
+        : `<span style="color:#f59e0b;font-weight:600;">Still On Shift</span>`;
+      const diffCell = rec.status === 'COMPLETED'
+        ? `<div style="font-family:monospace;font-weight:700;">BP ${fmtSigned(rec.sbpDiff)}/${fmtSigned(rec.dbpDiff)}</div><div style="font-size:11px;color:#38bdf8;">HR ${fmtSigned(rec.hrDiff)} bpm · SpO₂ ${fmtSigned(rec.spo2Diff)}%</div>`
+        : `--`;
+      const statusTxt = rec.status === 'COMPLETED' ? escapeHtmlText(rec.shiftHealthVerdict) : 'Morning Saved — Waiting Check-Out';
+      return `
+        <tr>
+          <td>${escapeHtmlText(rec.shiftDate)}</td>
+          <td><strong>${escapeHtmlText(rec.workerName)}</strong>${rec.workerId ? `<br><span style="font-size:11px;color:#94a3b8;">${escapeHtmlText(rec.workerId)}</span>` : ''}</td>
+          <td>${inCell}</td>
+          <td>${outCell}</td>
+          <td>${diffCell}</td>
+          <td style="font-size:12px;">${statusTxt}</td>
+          <td><button class="btn btn-xs btn-outline btn-compare-worker" data-idx="${idx}">📊 Compare</button></td>
+        </tr>
+      `;
+    }).join('');
+
+    workerShiftTableBody.querySelectorAll('.btn-compare-worker').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rec = state.workerShiftLogs[Number(btn.dataset.idx)];
+        if (rec) {
+          showWorkerComparison(rec);
+          if (workerNameInput) workerNameInput.value = rec.workerName;
+          if (workerIdInput && rec.workerId) workerIdInput.value = rec.workerId;
+        }
+      });
+    });
+  }
+
+  async function handleWorkerCheckIn() {
+    const workerName = (workerNameInput ? workerNameInput.value : '').trim();
+    const workerId = (workerIdInput ? workerIdInput.value : '').trim();
+    if (!workerName) {
+      showWorkerToast('Please enter the Worker Full Name first.', true);
+      if (workerNameInput) workerNameInput.focus();
+      return;
+    }
+    if (!state.latestVitals || !state.latestVitals.hr) {
+      showWorkerToast('Place worker finger on sensor until HR & BP appear, then click Check-In.', true);
+      return;
+    }
+    const now = new Date();
+    const shiftDate = now.toISOString().slice(0, 10);
+    const checkinTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const payload = {
+      workerName,
+      workerId,
+      shiftDate,
+      checkinTime,
+      hr: state.latestVitals.hr,
+      spo2: state.latestVitals.spo2,
+      sbp: state.latestVitals.sbp,
+      dbp: state.latestVitals.dbp
+    };
+
+    let savedRecord = null;
+    try {
+      const resp = await fetch('/api/workers/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const res = await resp.json();
+      if (resp.ok && res.success) savedRecord = res.record;
+    } catch (e) { /* offline fallback below */ }
+
+    if (!savedRecord) {
+      savedRecord = {
+        id: Date.now(),
+        workerName,
+        workerId,
+        shiftDate,
+        checkinTime,
+        checkinHr: payload.hr,
+        checkinSpo2: payload.spo2,
+        checkinSbp: payload.sbp,
+        checkinDbp: payload.dbp,
+        status: 'CHECKED_IN',
+        shiftHealthVerdict: 'Checked In (Morning Vitals Recorded)'
+      };
+    }
+
+    state.workerShiftLogs.unshift(savedRecord);
+    saveWorkerLogsLocal(state.workerShiftLogs);
+    renderWorkerShiftTable();
+    showWorkerComparison(savedRecord);
+    showWorkerToast(`✅ Morning Check-In saved for ${workerName}: BP ${payload.sbp}/${payload.dbp} mmHg, HR ${payload.hr} bpm, SpO₂ ${payload.spo2}%`);
+  }
+
+  async function handleWorkerCheckOut() {
+    const workerName = (workerNameInput ? workerNameInput.value : '').trim();
+    if (!workerName) {
+      showWorkerToast('Enter the Worker Full Name to match their Morning Check-In.', true);
+      if (workerNameInput) workerNameInput.focus();
+      return;
+    }
+    if (!state.latestVitals || !state.latestVitals.hr) {
+      showWorkerToast('Place worker finger on sensor until HR & BP appear, then click Check-Out & Compare.', true);
+      return;
+    }
+
+    const now = new Date();
+    const checkoutTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const payload = {
+      workerName,
+      checkoutTime,
+      hr: state.latestVitals.hr,
+      spo2: state.latestVitals.spo2,
+      sbp: state.latestVitals.sbp,
+      dbp: state.latestVitals.dbp
+    };
+
+    let updatedRecord = null;
+    try {
+      const resp = await fetch('/api/workers/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const res = await resp.json();
+      if (resp.ok && res.success) updatedRecord = res.record;
+    } catch (e) { /* offline fallback below */ }
+
+    if (updatedRecord) {
+      const idx = state.workerShiftLogs.findIndex(r => r.id === updatedRecord.id || (r.workerName.trim().toLowerCase() === workerName.toLowerCase() && r.status === 'CHECKED_IN'));
+      if (idx >= 0) state.workerShiftLogs[idx] = updatedRecord;
+      else state.workerShiftLogs.unshift(updatedRecord);
+    } else {
+      const idx = state.workerShiftLogs.findIndex(r => r.workerName.trim().toLowerCase() === workerName.toLowerCase() && r.status === 'CHECKED_IN');
+      if (idx < 0) {
+        showWorkerToast(`No active Morning Check-In found for "${workerName}". Click Check-In (Arrival) first.`, true);
+        return;
+      }
+      const base = state.workerShiftLogs[idx];
+      const diff = computeLocalVerdict(base.checkinHr, base.checkinSpo2, base.checkinSbp, base.checkinDbp, payload.hr, payload.spo2, payload.sbp, payload.dbp);
+      updatedRecord = {
+        ...base,
+        checkoutTime,
+        checkoutHr: payload.hr,
+        checkoutSpo2: payload.spo2,
+        checkoutSbp: payload.sbp,
+        checkoutDbp: payload.dbp,
+        hrDiff: diff.hrDiff,
+        spo2Diff: diff.spo2Diff,
+        sbpDiff: diff.sbpDiff,
+        dbpDiff: diff.dbpDiff,
+        shiftHealthVerdict: diff.verdict,
+        status: 'COMPLETED'
+      };
+      state.workerShiftLogs[idx] = updatedRecord;
+    }
+
+    saveWorkerLogsLocal(state.workerShiftLogs);
+    renderWorkerShiftTable();
+    showWorkerComparison(updatedRecord);
+    showWorkerToast(`📊 Shift Comparison Ready for ${updatedRecord.workerName}: BP Δ ${fmtSigned(updatedRecord.sbpDiff)}/${fmtSigned(updatedRecord.dbpDiff)} mmHg | HR Δ ${fmtSigned(updatedRecord.hrDiff)} bpm`);
+  }
+
+  if (btnWorkerCheckIn) btnWorkerCheckIn.addEventListener('click', handleWorkerCheckIn);
+  if (btnWorkerCheckOut) btnWorkerCheckOut.addEventListener('click', handleWorkerCheckOut);
+
+  if (btnExportWorkerCsv) {
+    btnExportWorkerCsv.addEventListener('click', () => {
+      if (!state.workerShiftLogs.length) {
+        showWorkerToast('No worker logs to export yet.', true);
+        return;
+      }
+      const headers = ['Date', 'WorkerName', 'WorkerID', 'MorningTime', 'MorningHR', 'MorningSpO2', 'MorningBP', 'LeavingTime', 'LeavingHR', 'LeavingSpO2', 'LeavingBP', 'HR_Diff', 'SpO2_Diff', 'BP_Diff', 'Assessment'];
+      const rows = state.workerShiftLogs.map(r => [
+        r.shiftDate, `"${r.workerName}"`, `"${r.workerId || ''}"`,
+        r.checkinTime, r.checkinHr, r.checkinSpo2, `${r.checkinSbp}/${r.checkinDbp}`,
+        r.checkoutTime || '', r.checkoutHr || '', r.checkoutSpo2 || '', r.checkoutSbp ? `${r.checkoutSbp}/${r.checkoutDbp}` : '',
+        r.hrDiff ?? '', r.spo2Diff ?? '', r.sbpDiff !== null && r.sbpDiff !== undefined ? `${r.sbpDiff}/${r.dbpDiff}` : '',
+        `"${r.shiftHealthVerdict || ''}"`
+      ].join(','));
+      const blob = new Blob([[headers.join(','), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PocketCare_Worker_Shift_Logs_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  if (btnClearWorkerLogs) {
+    btnClearWorkerLogs.addEventListener('click', async () => {
+      try { await fetch('/api/workers/clear', { method: 'POST' }); } catch (e) {}
+      state.workerShiftLogs = [];
+      saveWorkerLogsLocal([]);
+      renderWorkerShiftTable();
+      if (workerComparisonBanner) workerComparisonBanner.classList.add('hidden');
+      showWorkerToast('Worker shift logs cleared.');
+    });
+  }
+
+  loadWorkerShiftLogs();
 
   // Schedule AI periodic assessment polling every 3 seconds
   setInterval(pollAiAnalysis, 3000);

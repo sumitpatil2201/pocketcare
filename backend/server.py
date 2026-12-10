@@ -322,6 +322,32 @@ def init_database():
     except Exception:
         pass
 
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS worker_shift_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            worker_name TEXT NOT NULL,
+            worker_id TEXT,
+            shift_date TEXT NOT NULL,
+            checkin_time TEXT NOT NULL,
+            checkin_hr INTEGER,
+            checkin_spo2 INTEGER,
+            checkin_sbp INTEGER,
+            checkin_dbp INTEGER,
+            checkout_time TEXT,
+            checkout_hr INTEGER,
+            checkout_spo2 INTEGER,
+            checkout_sbp INTEGER,
+            checkout_dbp INTEGER,
+            hr_diff INTEGER,
+            spo2_diff INTEGER,
+            sbp_diff INTEGER,
+            dbp_diff INTEGER,
+            shift_health_verdict TEXT,
+            status TEXT DEFAULT 'CHECKED_IN',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -431,30 +457,16 @@ def process_incoming_telemetry(raw_data, source_label, last_db_log=0):
         recent_hr_estimates.clear()
         hr_outlier_streak = 0
 
-    # Compute bandpass-filtered, dicrotic-notch-resistant HR when finger is present
+    # Keep website vitals strictly synchronized with the ESP32 OLED hardware reading
+    # (prevents drift after 30-60s caused by batch arrival timestamps in Wi-Fi/cloud push)
     hr = None
     if is_finger:
-        backend_bpm = compute_stable_ppg_bpm(recent_ppg_ir, recent_ppg_times)
-        candidate_hr = backend_bpm if backend_bpm is not None else (esp_hr if 40 <= esp_hr <= 165 else None)
-        if candidate_hr is not None:
-            if len(recent_hr_estimates) >= 3:
-                med_hr = sorted(recent_hr_estimates)[len(recent_hr_estimates) // 2]
-                # Reject isolated >30% glitch spikes, but break deadlock if 3+ consecutive readings shift
-                if abs(candidate_hr - med_hr) <= 0.30 * med_hr or backend_bpm is not None:
-                    recent_hr_estimates.append(candidate_hr)
-                    hr_outlier_streak = 0
-                else:
-                    hr_outlier_streak += 1
-                    if hr_outlier_streak >= 3:
-                        recent_hr_estimates = [candidate_hr]
-                        hr_outlier_streak = 0
-            else:
-                recent_hr_estimates.append(candidate_hr)
-                hr_outlier_streak = 0
-            if len(recent_hr_estimates) > 7:
-                recent_hr_estimates.pop(0)
-            if recent_hr_estimates:
-                hr = int(round(float(np.median(recent_hr_estimates))))
+        if 40 <= esp_hr <= 180:
+            hr = int(round(esp_hr))
+        else:
+            backend_bpm = compute_stable_ppg_bpm(recent_ppg_ir, recent_ppg_times)
+            if backend_bpm is not None:
+                hr = int(backend_bpm)
 
     status_str = "normal"
     if is_lead_off and not is_finger:
@@ -486,8 +498,8 @@ def process_incoming_telemetry(raw_data, source_label, last_db_log=0):
             else:
                 stress_str = "Elevated Sympathetic Stress"
 
-    sbp = round(116 + (hr - 72) * 0.16) if (is_finger and hr and hr > 0) else None
-    dbp = round(76 + (hr - 72) * 0.10) if (is_finger and hr and hr > 0) else None
+    sbp = int(116.0 + (hr - 72) * 0.16 + 0.5) if (is_finger and hr and hr > 0) else None
+    dbp = int(76.0 + (hr - 72) * 0.10 + 0.5) if (is_finger and hr and hr > 0) else None
     bp_str = f"{sbp}/{dbp} mmHg" if (sbp and dbp) else None
 
     health_metrics = compute_cardiovascular_health_metrics(
@@ -1992,6 +2004,176 @@ def get_health_sessions_from_db(limit=50):
         print(f"Error getting sessions: {e}")
         return []
 
+
+def evaluate_worker_shift_diff(in_hr, in_spo2, in_sbp, in_dbp, out_hr, out_spo2, out_sbp, out_dbp):
+    """Computes morning-to-leaving vitals differences and occupational health verdict."""
+    hr_diff = (out_hr - in_hr) if (in_hr is not None and out_hr is not None) else 0
+    spo2_diff = (out_spo2 - in_spo2) if (in_spo2 is not None and out_spo2 is not None) else 0
+    sbp_diff = (out_sbp - in_sbp) if (in_sbp is not None and out_sbp is not None) else 0
+    dbp_diff = (out_dbp - in_dbp) if (in_dbp is not None and out_dbp is not None) else 0
+
+    if (out_sbp and out_sbp >= 140) or (out_spo2 and out_spo2 < 94) or sbp_diff >= 12 or hr_diff >= 20 or spo2_diff <= -3:
+        verdict = f"Elevated Shift Strain ({sbp_diff:+d}/{dbp_diff:+d} mmHg BP, {hr_diff:+d} bpm HR) — Rest & Hydration Advised"
+    elif abs(sbp_diff) >= 6 or abs(hr_diff) >= 10 or spo2_diff <= -2:
+        verdict = f"Moderate Shift Exertion ({sbp_diff:+d}/{dbp_diff:+d} mmHg BP, {hr_diff:+d} bpm HR) — Monitor Recovery"
+    else:
+        verdict = f"Stable Shift Vitals ({sbp_diff:+d}/{dbp_diff:+d} mmHg BP, {hr_diff:+d} bpm HR) — Fit & Balanced"
+
+    return hr_diff, spo2_diff, sbp_diff, dbp_diff, verdict
+
+
+def _row_to_worker_dict(r):
+    return {
+        "id": r[0],
+        "workerName": r[1],
+        "workerId": r[2] or "",
+        "shiftDate": r[3],
+        "checkinTime": r[4],
+        "checkinHr": r[5],
+        "checkinSpo2": r[6],
+        "checkinSbp": r[7],
+        "checkinDbp": r[8],
+        "checkoutTime": r[9],
+        "checkoutHr": r[10],
+        "checkoutSpo2": r[11],
+        "checkoutSbp": r[12],
+        "checkoutDbp": r[13],
+        "hrDiff": r[14],
+        "spo2Diff": r[15],
+        "sbpDiff": r[16],
+        "dbpDiff": r[17],
+        "shiftHealthVerdict": r[18],
+        "status": r[19],
+        "createdAt": r[20]
+    }
+
+
+def get_worker_shift_logs_from_db(limit=100):
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id, worker_name, worker_id, shift_date,
+                   checkin_time, checkin_hr, checkin_spo2, checkin_sbp, checkin_dbp,
+                   checkout_time, checkout_hr, checkout_spo2, checkout_sbp, checkout_dbp,
+                   hr_diff, spo2_diff, sbp_diff, dbp_diff,
+                   shift_health_verdict, status, created_at
+            FROM worker_shift_logs
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,))
+        rows = cur.fetchall()
+        conn.close()
+        return [_row_to_worker_dict(r) for r in rows]
+    except Exception as e:
+        print(f"Error fetching worker logs: {e}")
+        return []
+
+
+def checkin_worker_in_db(payload):
+    worker_name = (payload.get("workerName") or "").strip()
+    if not worker_name:
+        return {"success": False, "error": "Worker name is required"}
+    worker_id = (payload.get("workerId") or "").strip()
+    now_ist = time.strftime("%Y-%m-%d|%I:%M %p", time.gmtime(time.time() + 19800))
+    shift_date = payload.get("shiftDate") or now_ist.split("|")[0]
+    checkin_time = payload.get("checkinTime") or now_ist.split("|")[1]
+
+    hr = payload.get("hr")
+    spo2 = payload.get("spo2")
+    sbp = payload.get("sbp")
+    dbp = payload.get("dbp")
+
+    if hr is None or sbp is None or dbp is None:
+        return {"success": False, "error": "Valid finger reading (HR & BP) required before Check-In"}
+
+    hr = int(round(hr))
+    spo2 = int(round(spo2)) if spo2 else 98
+    sbp = int(round(sbp))
+    dbp = int(round(dbp))
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO worker_shift_logs
+        (worker_name, worker_id, shift_date, checkin_time, checkin_hr, checkin_spo2, checkin_sbp, checkin_dbp, shift_health_verdict, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'CHECKED_IN')
+    """, (worker_name, worker_id, shift_date, checkin_time, hr, spo2, sbp, dbp, "Checked In (Morning Vitals Recorded)"))
+    new_id = cur.lastrowid
+    cur.execute("""
+        SELECT id, worker_name, worker_id, shift_date,
+               checkin_time, checkin_hr, checkin_spo2, checkin_sbp, checkin_dbp,
+               checkout_time, checkout_hr, checkout_spo2, checkout_sbp, checkout_dbp,
+               hr_diff, spo2_diff, sbp_diff, dbp_diff,
+               shift_health_verdict, status, created_at
+        FROM worker_shift_logs WHERE id = ?
+    """, (new_id,))
+    row = cur.fetchone()
+    conn.commit()
+    conn.close()
+    return {"success": True, "record": _row_to_worker_dict(row)}
+
+
+def checkout_worker_in_db(payload):
+    worker_name = (payload.get("workerName") or "").strip()
+    if not worker_name:
+        return {"success": False, "error": "Worker name is required"}
+
+    now_ist = time.strftime("%I:%M %p", time.gmtime(time.time() + 19800))
+    checkout_time = payload.get("checkoutTime") or now_ist
+    out_hr = payload.get("hr")
+    out_spo2 = payload.get("spo2")
+    out_sbp = payload.get("sbp")
+    out_dbp = payload.get("dbp")
+
+    if out_hr is None or out_sbp is None or out_dbp is None:
+        return {"success": False, "error": "Valid finger reading (HR & BP) required before Check-Out"}
+
+    out_hr = int(round(out_hr))
+    out_spo2 = int(round(out_spo2)) if out_spo2 else 98
+    out_sbp = int(round(out_sbp))
+    out_dbp = int(round(out_dbp))
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, checkin_hr, checkin_spo2, checkin_sbp, checkin_dbp
+        FROM worker_shift_logs
+        WHERE LOWER(TRIM(worker_name)) = LOWER(TRIM(?)) AND status = 'CHECKED_IN'
+        ORDER BY id DESC
+        LIMIT 1
+    """, (worker_name,))
+    match = cur.fetchone()
+    if not match:
+        conn.close()
+        return {"success": False, "error": f"No active Morning Check-In found for '{worker_name}'. Check in first."}
+
+    log_id, in_hr, in_spo2, in_sbp, in_dbp = match
+    hr_diff, spo2_diff, sbp_diff, dbp_diff, verdict = evaluate_worker_shift_diff(
+        in_hr, in_spo2, in_sbp, in_dbp, out_hr, out_spo2, out_sbp, out_dbp
+    )
+    cur.execute("""
+        UPDATE worker_shift_logs
+        SET checkout_time = ?, checkout_hr = ?, checkout_spo2 = ?, checkout_sbp = ?, checkout_dbp = ?,
+            hr_diff = ?, spo2_diff = ?, sbp_diff = ?, dbp_diff = ?,
+            shift_health_verdict = ?, status = 'COMPLETED'
+        WHERE id = ?
+    """, (checkout_time, out_hr, out_spo2, out_sbp, out_dbp,
+          hr_diff, spo2_diff, sbp_diff, dbp_diff, verdict, log_id))
+
+    cur.execute("""
+        SELECT id, worker_name, worker_id, shift_date,
+               checkin_time, checkin_hr, checkin_spo2, checkin_sbp, checkin_dbp,
+               checkout_time, checkout_hr, checkout_spo2, checkout_sbp, checkout_dbp,
+               hr_diff, spo2_diff, sbp_diff, dbp_diff,
+               shift_health_verdict, status, created_at
+        FROM worker_shift_logs WHERE id = ?
+    """, (log_id,))
+    row = cur.fetchone()
+    conn.commit()
+    conn.close()
+    return {"success": True, "record": _row_to_worker_dict(row)}
+
 def get_session_detail_from_db(session_id):
     """Retrieves full session details including raw time-series samples."""
     try:
@@ -2281,6 +2463,14 @@ class PocketCareHTTPHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             sessions = get_health_sessions_from_db()
             self.wfile.write(json.dumps(sessions).encode('utf-8'))
+            return
+
+        elif self.path == "/api/workers/logs":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            logs = get_worker_shift_logs_from_db()
+            self.wfile.write(json.dumps(logs).encode('utf-8'))
             return
 
         elif self.path.startswith("/api/sessions/detail"):
@@ -2604,6 +2794,51 @@ class PocketCareHTTPHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(res).encode('utf-8'))
+            return
+
+        elif self.path == "/api/workers/checkin":
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length).decode('utf-8')
+            try:
+                payload = json.loads(body)
+                res = checkin_worker_in_db(payload)
+            except Exception as e:
+                res = {"success": False, "error": str(e)}
+            self.send_response(200 if res.get("success") else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(res).encode('utf-8'))
+            return
+
+        elif self.path == "/api/workers/checkout":
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length).decode('utf-8')
+            try:
+                payload = json.loads(body)
+                res = checkout_worker_in_db(payload)
+            except Exception as e:
+                res = {"success": False, "error": str(e)}
+            self.send_response(200 if res.get("success") else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(res).encode('utf-8'))
+            return
+
+        elif self.path == "/api/workers/clear":
+            try:
+                conn = sqlite3.connect(DB_PATH)
+                cur = conn.cursor()
+                cur.execute("DELETE FROM worker_shift_logs")
+                conn.commit()
+                conn.close()
+                res = {"success": True}
+            except Exception as e:
+                res = {"success": False, "error": str(e)}
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(res).encode('utf-8'))
+            return
             return
 
         self.send_response(404)

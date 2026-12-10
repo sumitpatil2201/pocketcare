@@ -40,6 +40,7 @@
 
       <!-- Advanced Biomedical Tools -->
       <div class="quick-tools-bar">
+        <button id="btnOpenWorkerShift" class="btn btn-primary btn-tool" title="Industrial Worker Morning Arrival & Leaving Comparison">👷 Worker Shift Log</button>
         <button id="btnOpenRecorder" class="btn btn-danger btn-tool" title="Record Telemetry & Predict Cardiovascular Health">⏺️ Record & Predict</button>
         <button id="btnOpenHealthSuite" class="btn btn-outline btn-tool" title="Cardiovascular Health & Wellness Suite">🫀 Health Suite</button>
         <button id="btnOpenPacerModal" class="btn btn-outline btn-tool" title="Guided Cardiac Coherence & Breathing Pacer">🫁 Breath Pacer</button>
@@ -405,6 +406,115 @@
         </div>
       </section>
     </div>
+
+    <!-- Industrial Worker Shift Health Check-In & Check-Out Comparison -->
+    <section class="card worker-shift-section" id="workerShiftSection">
+      <div class="card-header worker-shift-header">
+        <div class="header-with-badge">
+          <div class="worker-badge-icon">👷</div>
+          <div>
+            <h2 class="section-title">Industrial Worker Shift Health Check-In &amp; Leaving Comparison</h2>
+            <p class="section-subtitle">Save Arrival (Morning) HR, SpO₂ &amp; BP under Worker Name — Compare Against Shift-End (Leaving) Vitals</p>
+          </div>
+          <span class="card-badge wellness-tag">OCCUPATIONAL SAFETY</span>
+        </div>
+        <div class="sessions-actions">
+          <button id="btnExportWorkerCsv" class="btn btn-sm btn-outline">⬇️ Export CSV</button>
+          <button id="btnClearWorkerLogs" class="btn btn-sm btn-outline-danger">🗑️ Clear Logs</button>
+        </div>
+      </div>
+
+      <div class="worker-controls-grid">
+        <div class="worker-input-group">
+          <label for="workerNameInput">Worker Full Name</label>
+          <input type="text" id="workerNameInput" list="workerNamesDatalist" class="worker-text-input" placeholder="e.g. Rohan Patil (type or pick)">
+          <datalist id="workerNamesDatalist"></datalist>
+        </div>
+        <div class="worker-input-group">
+          <label for="workerIdInput">Worker ID / Line</label>
+          <input type="text" id="workerIdInput" class="worker-text-input" placeholder="e.g. LINE-A / EMP-01">
+        </div>
+        <div class="worker-live-chip" id="workerLivePreviewChip">
+          <span class="chip-title">LIVE FINGER READING</span>
+          <span class="chip-vals" id="workerLivePreviewText">HR -- bpm | SpO₂ --% | BP ---/-- mmHg</span>
+        </div>
+        <div class="worker-action-btns">
+          <button id="btnWorkerCheckIn" class="btn btn-primary">🌅 Check-In (Arrival)</button>
+          <button id="btnWorkerCheckOut" class="btn btn-danger">🌆 Check-Out &amp; Compare</button>
+        </div>
+      </div>
+
+      <div id="workerFeedbackToast" class="worker-feedback-toast hidden"></div>
+
+      <!-- Side-by-Side Morning vs Leaving Difference Card -->
+      <div id="workerComparisonBanner" class="worker-comparison-banner hidden">
+        <div class="comp-banner-head">
+          <div>
+            <span class="comp-tag">SHIFT COMPARISON REPORT</span>
+            <h3 id="compWorkerTitle">Worker Name — Date</h3>
+          </div>
+          <span class="comp-time-span" id="compTimeSpan">Arrival: -- → Leaving: --</span>
+        </div>
+
+        <div class="comp-metrics-grid">
+          <div class="comp-metric-box">
+            <span class="comp-label">BLOOD PRESSURE (mmHg)</span>
+            <div class="comp-flow">
+              <span class="comp-val-in" id="compBpIn">--/--</span>
+              <span class="comp-arrow">→</span>
+              <span class="comp-val-out" id="compBpOut">--/--</span>
+            </div>
+            <div class="comp-diff-pill" id="compBpDiff">Diff: --</div>
+          </div>
+          <div class="comp-metric-box">
+            <span class="comp-label">HEART RATE (bpm)</span>
+            <div class="comp-flow">
+              <span class="comp-val-in" id="compHrIn">--</span>
+              <span class="comp-arrow">→</span>
+              <span class="comp-val-out" id="compHrOut">--</span>
+            </div>
+            <div class="comp-diff-pill" id="compHrDiff">Diff: --</div>
+          </div>
+          <div class="comp-metric-box">
+            <span class="comp-label">OXYGEN SpO₂ (%)</span>
+            <div class="comp-flow">
+              <span class="comp-val-in" id="compSpo2In">--%</span>
+              <span class="comp-arrow">→</span>
+              <span class="comp-val-out" id="compSpo2Out">--%</span>
+            </div>
+            <div class="comp-diff-pill" id="compSpo2Diff">Diff: --</div>
+          </div>
+        </div>
+
+        <div class="comp-verdict-bar" id="compVerdictBar">
+          Shift Assessment: Waiting for Check-Out comparison...
+        </div>
+      </div>
+
+      <!-- Saved Worker Logs Table -->
+      <div class="table-responsive" style="padding: 0 20px 20px 20px;">
+        <table class="clinical-data-table" id="workerShiftTable">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Worker Name</th>
+              <th>Morning (Check-In)</th>
+              <th>Leaving (Check-Out)</th>
+              <th>Difference (Δ BP / HR / SpO₂)</th>
+              <th>Shift Health Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="workerShiftTableBody">
+            <tr>
+              <td colspan="7" class="empty-table-cell">
+                No worker shift logs yet. Enter a worker's name, place finger on sensor, and click "🌅 Check-In (Arrival)".
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <!-- Clinical Data Recording & AI Predictive Health Engine -->
     <section class="card health-recorder-section" id="healthRecorderSection">

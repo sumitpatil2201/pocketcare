@@ -3193,3 +3193,224 @@ body.light-theme .ai-triage-summary {
   margin-top: 14px;
 }
 
+/* Industrial Worker Shift Check-In / Check-Out Comparison */
+.worker-shift-section {
+  margin-bottom: 20px;
+}
+
+.worker-badge-icon {
+  font-size: 28px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 229, 255, 0.12);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+}
+
+.worker-controls-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 1.4fr auto;
+  gap: 12px;
+  align-items: end;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.worker-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.worker-input-group label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.worker-text-input {
+  background: rgba(10, 18, 34, 0.8);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  outline: none;
+}
+
+.worker-text-input:focus {
+  border-color: var(--primary-teal);
+}
+
+.worker-live-chip {
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.worker-live-chip .chip-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #10b981;
+}
+
+.worker-live-chip .chip-vals {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.worker-action-btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.worker-feedback-toast {
+  margin: 12px 20px 0 20px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+}
+
+.worker-feedback-toast.error {
+  background: rgba(244, 63, 94, 0.15);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+}
+
+.worker-comparison-banner {
+  margin: 16px 20px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.12), rgba(15, 23, 42, 0.85));
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.comp-banner-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.comp-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #38bdf8;
+  letter-spacing: 0.8px;
+}
+
+.comp-banner-head h3 {
+  margin: 2px 0 0 0;
+  font-size: 17px;
+  color: #fff;
+}
+
+.comp-time-span {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: rgba(0, 0, 0, 0.35);
+  padding: 5px 10px;
+  border-radius: 6px;
+}
+
+.comp-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.comp-metric-box {
+  background: rgba(6, 12, 24, 0.65);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px 14px;
+  text-align: center;
+}
+
+.comp-label {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  letter-spacing: 0.5px;
+  margin-bottom: 6px;
+}
+
+.comp-flow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.comp-arrow {
+  color: #38bdf8;
+}
+
+.comp-diff-pill {
+  margin-top: 8px;
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 20px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+.comp-diff-pill.warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+}
+
+.comp-diff-pill.danger {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fb7185;
+}
+
+.comp-verdict-bar {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.comp-verdict-bar.warn {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+@media (max-width: 980px) {
+  .worker-controls-grid {
+    grid-template-columns: 1fr;
+  }
+  .comp-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
