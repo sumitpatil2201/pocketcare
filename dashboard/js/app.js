@@ -743,10 +743,15 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         valBloodPressure.textContent = '-- / --';
         bpStatusText.textContent = isFinger ? 'Detecting pulse wave...' : 'Awaiting finger contact';
-        state.latestVitals = null;
+        const hasRecentHold = state.latestVitals && (Date.now() - state.latestVitals.updatedAt < 8000);
         const livePrev = document.getElementById('workerLivePreviewText');
-        if (livePrev) {
-          livePrev.textContent = isFinger ? 'Detecting HR & BP... hold finger steady' : 'Place worker finger on sensor...';
+        if (!hasRecentHold) {
+          state.latestVitals = null;
+          if (livePrev) {
+            livePrev.textContent = isFinger ? 'Detecting HR & BP... hold finger steady' : 'Place worker finger on sensor...';
+          }
+        } else if (livePrev) {
+          livePrev.textContent = `Held (8s): HR ${state.latestVitals.hr} bpm | SpO₂ ${state.latestVitals.spo2}% | BP ${state.latestVitals.sbp}/${state.latestVitals.dbp} mmHg`;
         }
       }
     }
@@ -1137,12 +1142,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Print Consultation Summary (PDF Export)
   printReportBtn.addEventListener('click', () => {
+    const held = state.latestVitals && (Date.now() - state.latestVitals.updatedAt < 15000) ? state.latestVitals : null;
+    const hrTxt = (valHeartRate.textContent && valHeartRate.textContent !== '--') ? valHeartRate.textContent : (held ? String(held.hr) : '--');
+    const spTxt = (valSpO2.textContent && valSpO2.textContent !== '--') ? valSpO2.textContent : (held ? String(held.spo2) : '--');
+    const bpTxt = (valBloodPressure && valBloodPressure.textContent && valBloodPressure.textContent !== '-- / --')
+      ? valBloodPressure.textContent
+      : (held ? `${held.sbp} / ${held.dbp}` : '-- / --');
+    const bpClass = (bpStatusText && bpStatusText.textContent && !bpStatusText.textContent.includes('Awaiting'))
+      ? bpStatusText.textContent
+      : (held ? (held.sbp < 120 && held.dbp < 80 ? 'Normotensive (PTT Model)' : (held.sbp <= 129 && held.dbp < 80 ? 'Elevated Systolic' : 'Stage 1 Hypertension')) : 'PTT Hemodynamic Model');
+
     document.getElementById('printReportDate').textContent = new Date().toLocaleString();
     document.getElementById('printReportSource').textContent = globalConnText.textContent || 'Local Telemetry';
-    document.getElementById('printValHr').textContent = `${valHeartRate.textContent} bpm`;
-    document.getElementById('printClassHr').textContent = hrStatusText.textContent || 'Normal Sinus Rhythm';
-    document.getElementById('printValSpo2').textContent = `${valSpO2.textContent} %`;
+    document.getElementById('printValHr').textContent = `${hrTxt} bpm`;
+    document.getElementById('printClassHr').textContent = (hrTxt !== '--' && hrStatusText.textContent) ? hrStatusText.textContent : (hrStatusText.textContent || 'Normal Sinus Rhythm');
+    document.getElementById('printValSpo2').textContent = `${spTxt} %`;
     document.getElementById('printClassSpo2').textContent = spo2StatusText.textContent || 'Optimal Saturation';
+    const printValBpEl = document.getElementById('printValBp');
+    const printClassBpEl = document.getElementById('printClassBp');
+    if (printValBpEl) printValBpEl.textContent = `${bpTxt} mmHg`;
+    if (printClassBpEl) printClassBpEl.textContent = bpClass;
     document.getElementById('printValHrv').textContent = `${valHrvRmssd.textContent} ms`;
     document.getElementById('printClassHrv').textContent = valHrvStress.textContent || 'Normal Autonomic Tone';
     document.getElementById('printValPi').textContent = `${valPerfusionIndex.textContent} %`;
